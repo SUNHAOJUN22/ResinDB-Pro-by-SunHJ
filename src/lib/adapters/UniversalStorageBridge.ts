@@ -190,22 +190,41 @@ export class UniversalStorageBridge {
     return merged;
   }
 
-  public static getLabRecords(): MaterialRecord[] {
+  public static getLabRecords(options: { allowFallback?: boolean } = {}): MaterialRecord[] {
     try {
       return this.readCollection(this.LAB_STORAGE_KEY, () => LAB_RECORDS).cleaned;
     } catch (error) {
+      if (options.allowFallback === false) throw error;
       // Legacy display recovery only: saving/deleting never calls this fallback.
       console.error('Failed to read lab records from storage:', error);
       return PolymerDataValidator.cleanBatch(LAB_RECORDS);
     }
   }
 
-  public static saveLabRecord(record: MaterialRecord): void {
+  private static preserveLabSourceFields(record: MaterialRecord, previous: MaterialRecord): MaterialRecord {
+    // Product projections do not encode these source fields. Core quantities
+    // and their aliases still belong entirely to the newly committed product.
+    const unmapped = Object.fromEntries(Object.entries(previous.properties ?? {})
+      .filter(([key]) => resolveCorePropertyKey(key) === null));
+    return {
+      ...record,
+      batchNo: record.batchNo === undefined ? previous.batchNo : record.batchNo,
+      description: record.description === undefined ? previous.description : record.description,
+      properties: { ...unmapped, ...record.properties },
+    };
+  }
+
+  public static saveLabRecord(
+    record: MaterialRecord,
+    options: { preserveUnmappedSourceFields?: boolean } = {},
+  ): void {
     const validated = PolymerDataValidator.validateAndClean(record);
     if (!validated) throw new Error('INVALID_MATERIAL_RECORD');
     const { originals: records } = this.readCollection(this.LAB_STORAGE_KEY, () => LAB_RECORDS);
     const index = records.findIndex((candidate) => candidate.id === validated.id);
-    if (index >= 0) records[index] = validated;
+    if (index >= 0) records[index] = options.preserveUnmappedSourceFields
+      ? this.preserveLabSourceFields(validated, records[index])
+      : validated;
     else records.push(validated);
     localStorage.setItem(this.LAB_STORAGE_KEY, JSON.stringify(records));
   }
@@ -229,17 +248,11 @@ export class UniversalStorageBridge {
     // Preserve unreadable existing bytes instead of replacing a display fallback.
     const { originals } = this.readCollection(this.LAB_STORAGE_KEY, () => LAB_RECORDS);
     const previousById = new Map(originals.map((record) => [record.id, record]));
-    for (const record of validated) {
+    const replacement = validated.map((record) => {
       const previous = previousById.get(record.id);
-      if (!previous) continue;
-      // Product snapshots do not represent these laboratory-only source fields.
-      if (record.batchNo === undefined) record.batchNo = previous.batchNo;
-      if (record.description === undefined) record.description = previous.description;
-      const unmapped = Object.fromEntries(Object.entries(previous.properties ?? {})
-        .filter(([key]) => resolveCorePropertyKey(key) === null));
-      record.properties = { ...unmapped, ...record.properties };
-    }
-    localStorage.setItem(this.LAB_STORAGE_KEY, JSON.stringify(validated));
+      return previous ? this.preserveLabSourceFields(record, previous) : record;
+    });
+    localStorage.setItem(this.LAB_STORAGE_KEY, JSON.stringify(replacement));
   }
 
   public static getOpenMarketRecords(): MaterialRecord[] {

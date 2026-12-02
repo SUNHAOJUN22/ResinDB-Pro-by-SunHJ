@@ -178,6 +178,90 @@ describe('committed product state and experimental storage mirror', () => {
     expect(UniversalStorageBridge.getLabRecords()[0].grade).toBe('new grade');
   });
 
+  it.each(['update', 'batchUpdate', 'importRecords'] as const)('%s preserves laboratory-only fields during an ordinary product edit', async operation => {
+    const previous: MaterialRecord = {
+      ...UniversalStorageBridge.productToRecord(product('source-metadata')),
+      batchNo: 'SYNTHETIC-BATCH', description: 'Original source annotation',
+      properties: {
+        density: { value: 0.95, unit: 'g/cm³' },
+        MFR: { value: 2, unit: 'g/10min' },
+        glassTransition: {
+          value: 90, unit: '°C', raw: { value: 90, unit: '°C' },
+          status: 'INVALID', reasonCodes: ['SOURCE_REVIEW_REQUIRED'], provenanceRefs: ['ORIGINAL-SOURCE'],
+        },
+      },
+    };
+    const unrelated = { ...previous, id: 'unrelated', description: 'Keep these exact fields' };
+    const initial = UniversalStorageBridge.recordToProduct(previous);
+    const changed = { ...initial, gradeName: 'Edited grade', properties: {} };
+    const before = structuredClone({ previous, unrelated, initial, changed });
+    localStorage.setItem(LAB_KEY, JSON.stringify([previous, unrelated]));
+    const { adapter } = storage([initial]);
+    if (operation === 'update') await adapter.update(changed);
+    else if (operation === 'batchUpdate') await adapter.batchUpdate([initial.id], {
+      gradeName: changed.gradeName, properties: changed.properties,
+    });
+    else await adapter.importRecords([changed]);
+    const records = JSON.parse(localStorage.getItem(LAB_KEY) || '[]') as MaterialRecord[];
+    const saved = records.find(record => record.id === initial.id)!;
+    expect(saved.batchNo).toBe(previous.batchNo);
+    expect(saved.description).toBe(previous.description);
+    expect(saved.properties).toEqual({ glassTransition: previous.properties.glassTransition });
+    expect(saved.grade).toBe(changed.gradeName);
+    expect(records.find(record => record.id === unrelated.id)).toEqual(unrelated);
+    expect({ previous, unrelated, initial, changed }).toEqual(before);
+    expect(localStorage.getItem(OPEN_KEY)).toBe('preserve-open-market-bytes');
+  });
+
+  it.each(['update', 'batchUpdate', 'importRecords'] as const)('%s keeps the new governed declaration while preserving source metadata', async operation => {
+    const initial = product('governed-edit');
+    const previous: MaterialRecord = {
+      ...UniversalStorageBridge.productToRecord(initial),
+      batchNo: 'SYNTHETIC-BATCH', description: 'Retain the source description',
+      properties: { density: { value: 0.95, unit: 'g/cm³' } },
+    };
+    const changed: Product = {
+      ...initial,
+      properties: { density: {
+        value: 1000, unit: 'kg/m³', quantity: {
+          raw: { value: 1000, unit: 'kg/m³' }, status: 'UNKNOWN',
+          reasonCodes: ['SOURCE_REVIEW_REQUIRED'], provenanceRefs: ['NEW-DECLARATION'],
+        },
+      } },
+      governance: {
+        sourceType: 'SYNTHETIC', recordStatus: 'NOT_FOR_RELEASE', confidentiality: 'RESTRICTED',
+        license: 'UNSPECIFIED', provenanceRefs: ['NEW-DECLARATION'],
+      },
+    };
+    localStorage.setItem(LAB_KEY, JSON.stringify([previous]));
+    const { adapter } = storage([initial]);
+    if (operation === 'update') await adapter.update(changed);
+    else if (operation === 'batchUpdate') await adapter.batchUpdate([initial.id], {
+      properties: changed.properties, governance: changed.governance,
+    });
+    else await adapter.importRecords([changed]);
+    const [saved] = JSON.parse(localStorage.getItem(LAB_KEY) || '[]') as MaterialRecord[];
+    expect(saved.batchNo).toBe(previous.batchNo);
+    expect(saved.description).toBe(previous.description);
+    expect(saved.properties.density).toMatchObject(changed.properties.density.quantity!);
+    expect(saved.properties.density?.canonical).toBeUndefined();
+    expect(saved.governance).toEqual(changed.governance);
+  });
+
+  it('keeps explicit source-record replacement able to remove source-only fields', () => {
+    const previous: MaterialRecord = {
+      ...UniversalStorageBridge.productToRecord(product('source-edit')),
+      batchNo: 'REMOVED-BATCH', description: 'Removed description',
+      properties: { customObservation: { value: 'Removed source observation' } },
+    };
+    localStorage.setItem(LAB_KEY, JSON.stringify([previous]));
+    UniversalStorageBridge.saveLabRecord(UniversalStorageBridge.productToRecord(product('source-edit')));
+    const [saved] = JSON.parse(localStorage.getItem(LAB_KEY) || '[]') as MaterialRecord[];
+    expect(saved.batchNo).toBeUndefined();
+    expect(saved.description).toBeUndefined();
+    expect(saved.properties).toEqual({});
+  });
+
   it.each(['update', 'batchUpdate', 'importRecords'] as const)('%s does not create a lab mirror for an unrelated commercial record', async operation => {
     const original = product('commercial-only', 'commercial-only', false);
     const { adapter } = storage([original]);

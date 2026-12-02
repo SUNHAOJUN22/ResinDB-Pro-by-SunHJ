@@ -186,40 +186,36 @@ export class IndexedDBProductAdapter implements IProductAdapter {
   }
 
   private async initDB(): Promise<IDBPDatabase<ResinDB>> {
+    let database: IDBPDatabase<ResinDB> | undefined;
+    let initialization: Promise<void> | undefined;
     try {
       // Versioned database name preserves compatibility with the current browser schema.
-      const dbPromise = openDB<ResinDB>('resin-db-v3', 1, {
-        upgrade(db) {
+      database = await openDB<ResinDB>('resin-db-v3', 1, {
+        upgrade(db, _oldVersion, _newVersion, transaction) {
+          database = db;
           if (!db.objectStoreNames.contains('products')) {
-            const store = db.createObjectStore('products', {
-              keyPath: 'id',
+            // Creation and seeding share the exclusive upgrade transaction.
+            // An existing empty store is an intentional persisted state.
+            initialization = completeTransaction(transaction, async () => {
+              const store = db.createObjectStore('products', { keyPath: 'id' });
+              store.createIndex('by-gradeName', 'gradeName');
+              store.createIndex('by-manufacturer', 'manufacturer');
+              const labProducts = UniversalStorageBridge.getLabRecords({ allowFallback: false })
+                .map(lab => UniversalStorageBridge.recordToProduct(lab));
+              for (const product of PRODUCT_CATALOG) await store.add(product);
+              for (const product of labProducts) await store.add(product);
             });
-            store.createIndex('by-gradeName', 'gradeName');
-            store.createIndex('by-manufacturer', 'manufacturer');
+            // openDB does not await upgrade callbacks; observe rejection now,
+            // then drain it on both the successful and failed opening paths.
+            void initialization.catch(() => undefined);
           }
         },
       });
-
-      const db = await dbPromise;
-      
-      // Seed initial data if empty
-      const count = await db.count('products');
-      if (count === 0) {
-        let labProducts: Product[] = [];
-        try {
-          labProducts = UniversalStorageBridge.getLabRecords().map(lab => UniversalStorageBridge.recordToProduct(lab));
-        } catch (error) {
-          logger.error('Failed to read initial experimental products', error);
-        }
-        const tx = db.transaction('products', 'readwrite');
-        await completeTransaction(tx, async () => {
-          for (const product of PRODUCT_CATALOG) await tx.store.add(product);
-          for (const product of labProducts) await tx.store.add(product);
-        });
-      }
-      
-      return db;
+      await initialization;
+      return database;
     } catch (error) {
+      await initialization?.catch(() => undefined);
+      database?.close();
       logger.error("Failed to initialize database:", error);
       throw new Error(
         `Database connection failed: ${error instanceof Error ? error.message : "Unknown error"}. This may be caused by Private Browsing mode or insufficient disk space.`,
@@ -381,7 +377,7 @@ export class IndexedDBProductAdapter implements IProductAdapter {
     try {
       if (updatedProduct.isExperimental) {
         const rec = UniversalStorageBridge.productToRecord(updatedProduct, 'my_lab');
-        UniversalStorageBridge.saveLabRecord(rec);
+        UniversalStorageBridge.saveLabRecord(rec, { preserveUnmappedSourceFields: true });
       } else UniversalStorageBridge.deleteLabRecord(updatedProduct.id);
     } catch (err) {
       logger.error("Failed to sync experimental update to storage bridge", err);
@@ -408,7 +404,9 @@ export class IndexedDBProductAdapter implements IProductAdapter {
     for (const product of updated) {
       this.registerMutationUpdate(product);
       try {
-        if (product.isExperimental) UniversalStorageBridge.saveLabRecord(UniversalStorageBridge.productToRecord(product, 'my_lab'));
+        if (product.isExperimental) UniversalStorageBridge.saveLabRecord(
+          UniversalStorageBridge.productToRecord(product, 'my_lab'), { preserveUnmappedSourceFields: true },
+        );
         else UniversalStorageBridge.deleteLabRecord(product.id);
       } catch (error) { logger.error('Lab mirror failed after batch update commit', error); }
     }
@@ -498,7 +496,9 @@ export class IndexedDBProductAdapter implements IProductAdapter {
     // Secondary lab mirroring happens only after the main transaction commits.
     for (const product of imported) {
       try {
-        if (product.isExperimental) UniversalStorageBridge.saveLabRecord(UniversalStorageBridge.productToRecord(product, 'my_lab'));
+        if (product.isExperimental) UniversalStorageBridge.saveLabRecord(
+          UniversalStorageBridge.productToRecord(product, 'my_lab'), { preserveUnmappedSourceFields: true },
+        );
         else UniversalStorageBridge.deleteLabRecord(product.id);
       } catch (error) { logger.error('Lab mirror failed after import commit', error); }
     }

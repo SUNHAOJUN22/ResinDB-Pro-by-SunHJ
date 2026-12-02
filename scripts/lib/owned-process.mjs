@@ -5,6 +5,12 @@ function hasExited(child) {
   return child.exitCode !== null || child.signalCode !== null || !child.pid;
 }
 
+async function waitForOwnedChildExit(child, timeoutMs = 2_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (!hasExited(child) && Date.now() < deadline) await delay(25);
+  if (!hasExited(child)) throw new Error(`Owned process ${child.pid} did not exit after cleanup`);
+}
+
 /** Clean up a live handle owned by the caller; never search global process names. */
 export async function stopOwnedChild(child, graceMs = 2_000) {
   if (hasExited(child)) return;
@@ -18,6 +24,9 @@ export async function stopOwnedChild(child, graceMs = 2_000) {
   const deadline = Date.now() + graceMs;
   while (!hasExited(child) && Date.now() < deadline) await delay(25);
   if (!hasExited(child)) child.kill('SIGKILL');
+  // Sending a signal is not an exit acknowledgement. The caller may close
+  // resources or finish a test command as soon as this promise resolves.
+  await waitForOwnedChildExit(child);
 }
 
 /** POSIX descendants inherit this new process group. The closure retains its
@@ -38,13 +47,14 @@ export function spawnOwnedProcess(command, args, options = {}) {
         try { process.kill(-groupId, signal); return true; }
         catch (error) { if (error.code === 'ESRCH') return false; throw error; }
       };
-      if (!signalGroup('SIGTERM')) return;
+      if (!signalGroup('SIGTERM')) return waitForOwnedChildExit(child);
       const deadline = Date.now() + 2_000;
       while (Date.now() < deadline) {
         await delay(25);
-        if (!signalGroup(0)) return;
+        if (!signalGroup(0)) return waitForOwnedChildExit(child);
       }
       signalGroup('SIGKILL');
+      await waitForOwnedChildExit(child);
     })();
     return stopping;
   };

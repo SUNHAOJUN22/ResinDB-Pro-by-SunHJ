@@ -5,7 +5,7 @@ import { applicationRuntimeErrors, isRetryableBrowserStartupFailure, throwApplic
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { spawnOwnedProcess } from '../lib/owned-process.mjs';
+import { spawnOwnedProcess, stopOwnedChild } from '../lib/owned-process.mjs';
 
 const options = { stdio: ['ignore', 'ignore', 'pipe', 'ipc'] };
 const liveProgram = "process.send('ready'); setInterval(() => {}, 1000);";
@@ -48,6 +48,30 @@ test('a failed spawn has no cleanup authority over an unrelated process', async 
   await failed.stop();
   assert.equal(unrelated.child.exitCode, null);
   assert.equal(unrelated.child.signalCode, null);
+});
+
+test('forced direct-child cleanup waits for the exit event before resolving', { skip: process.platform === 'win32' }, async t => {
+  const owned = spawnOwnedProcess(process.execPath, ['-e', `
+    process.on('SIGTERM', () => {});
+    process.send('ready');
+    setInterval(() => {}, 1000);
+  `], options);
+  t.after(() => owned.stop());
+  await ready(owned);
+  await stopOwnedChild(owned.child, 10);
+  assert.equal(owned.child.signalCode, 'SIGKILL');
+});
+
+test('forced owned-group cleanup waits for its child exit before resolving', { skip: process.platform === 'win32' }, async t => {
+  const owned = spawnOwnedProcess(process.execPath, ['-e', `
+    process.on('SIGTERM', () => {});
+    process.send('ready');
+    setInterval(() => {}, 1000);
+  `], options);
+  t.after(() => owned.stop());
+  await ready(owned);
+  await owned.stop();
+  assert.equal(owned.child.signalCode, 'SIGKILL');
 });
 
 test('port-conflict cleanup does not terminate the existing server', async t => {

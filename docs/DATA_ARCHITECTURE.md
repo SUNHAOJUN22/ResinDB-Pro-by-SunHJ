@@ -183,6 +183,15 @@ helpers observe the separate transaction-completion promise before issuing
 requests and abort/drain on request errors while preserving the original error.
 Caches and lab mirrors are published only after transaction commit.
 
+Initial store creation, its indexes and the catalog/laboratory seed set share
+one IndexedDB upgrade transaction. Opening an existing empty store preserves
+that committed state, including a restored empty snapshot. A failed seed request,
+unreadable laboratory collection or conversion failure aborts initial creation,
+closes the failed connection and allows a later retry. Initialization does not
+use the display fallback for corrupt existing laboratory bytes; an absent key
+may still supply the initial laboratory defaults without writing localStorage.
+Concurrent first opens are serialized by the database upgrade transaction.
+
 Reclassifying an experimental record removes its old laboratory mirror. A
 committed history restoration replaces that mirror with exactly the experimental
 records in the restored catalog, including an empty set. These secondary writes
@@ -190,11 +199,16 @@ remain best effort: a localStorage failure is logged without reversing a committ
 IndexedDB transaction, and unreadable existing mirror bytes are preserved. Reads
 and conversions retain declared `UNKNOWN`/`INVALID` states; a legacy marker alone
 does not authorize revalidation of an already governed quantity.
-For identities retained in the mirror, existing batch numbers, descriptions and
-unmapped source properties are preserved because Product snapshots do not encode
-them. Core quantities and their aliases come entirely from the restored snapshot,
-so removed observations are not revived. This cannot reconstruct laboratory-only
-metadata already absent from both the current mirror and the snapshot.
+For identities retained in the mirror, history restoration, product edits, bulk
+edits and imports preserve existing batch numbers, descriptions and unmapped
+source properties because the Product representation does not encode them. Their
+original declared status, reasons and provenance remain intact. Core quantities
+and their aliases come entirely from the committed product or restored snapshot,
+so removed observations are not revived. Record governance also comes from that
+committed state. Direct full MaterialRecord saves retain replacement semantics,
+allowing an explicit source-record edit to remove laboratory-only fields. This
+cannot reconstruct metadata already absent from both the current mirror and the
+snapshot.
 
 ## 9. Comparable scientific observations and UI evidence
 
