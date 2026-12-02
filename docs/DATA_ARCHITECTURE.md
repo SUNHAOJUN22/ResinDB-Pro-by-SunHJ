@@ -210,6 +210,17 @@ allowing an explicit source-record edit to remove laboratory-only fields. This
 cannot reconstruct metadata already absent from both the current mirror and the
 snapshot.
 
+Material-record completeness counts distinct validated core-property families
+after resolving aliases. Repeated spellings or equivalent unit representations
+of density, for example, do not satisfy the two-family minimum. Each raw
+declaration remains available, and any invalid core observation still takes
+precedence over completeness.
+
+Open-market deduplication compares the normalized grade/manufacturer tuple with
+its field boundaries preserved. Separator characters inside either label cannot
+make a different tuple overwrite an existing record. Case/whitespace variants
+of the same tuple and explicit record-ID updates retain their prior semantics.
+
 ## 9. Comparable scientific observations and UI evidence
 
 Comparison percentages, radar axes, numeric reorder presets, Spearman payloads

@@ -11,7 +11,9 @@ import { resolveCorePropertyKey } from '@/lib/quantityRecord';
 import type { MaterialPropertyValue, MaterialRecord, MaterialPhysicsSpecs } from './types';
 
 function normalizedRecordKey(record: Pick<MaterialRecord, 'grade' | 'manufacturer'>): string {
-  return `${record.grade.trim().toLowerCase()}::${record.manufacturer.trim().toLowerCase()}`;
+  // Preserve the tuple boundary even when either user-supplied label contains
+  // separators. Normalization must not merge two different material identities.
+  return JSON.stringify([record.grade.trim().toLowerCase(), record.manufacturer.trim().toLowerCase()]);
 }
 
 function finiteDisplayValue(value: unknown): string | number {

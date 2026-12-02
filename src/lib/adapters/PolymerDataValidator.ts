@@ -103,7 +103,9 @@ export class PolymerDataValidator {
     if (!cleaned) return null;
     cleaned.properties = cleaned.properties ?? {};
 
-    let validCount = 0;
+    // Multiple spellings or unit representations of one contract are still
+    // one property family, not independent evidence of record completeness.
+    const validCoreFamilies = new Set<string>();
     let invalidCount = 0;
     const reasons = new Set<string>();
     for (const [key, rawProperty] of Object.entries(cleaned.properties)) {
@@ -124,7 +126,7 @@ export class PolymerDataValidator {
       }
       const governed = governedProperty(resolved, rawProperty);
       cleaned.properties[key] = governed;
-      if (governed.status === 'VALID') validCount += 1;
+      if (governed.status === 'VALID') validCoreFamilies.add(resolved);
       if (governed.status === 'INVALID') invalidCount += 1;
       if (governed.status !== 'VALID') {
         for (const code of governed.reasonCodes ?? []) reasons.add(`${resolved}:${code}`);
@@ -133,7 +135,7 @@ export class PolymerDataValidator {
 
     if (invalidCount > 0) {
       cleaned.validationStatus = 'INVALID';
-    } else if (validCount >= 2) {
+    } else if (validCoreFamilies.size >= 2) {
       cleaned.validationStatus = 'VALID';
     } else {
       cleaned.validationStatus = 'HOLD';
