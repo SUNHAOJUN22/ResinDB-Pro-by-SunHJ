@@ -156,7 +156,15 @@ export const ImportModal: React.FC<ImportModalProps> = React.memo(({
 
     newProduct.properties = refreshProperties(newProduct.properties);
     newProduct.governance = { sourceType: 'MEASURED', recordStatus: 'NOT_FOR_RELEASE', confidentiality: 'UNKNOWN', license: 'UNKNOWN', provenanceRefs: ['manual entry: unverified measurement declaration'] };
-    const existing = allProducts.find(product => product.gradeName.trim().toUpperCase() === newProduct.gradeName.toUpperCase());
+    const gradeMatches = allProducts.filter(product => product.gradeName.trim().toUpperCase() === newProduct.gradeName.toUpperCase());
+    if (gradeMatches.length > 1 && (duplicateAction === 'merge' || duplicateAction === 'overwrite')) {
+      setImportErrors([L(
+        '记录身份冲突：多个记录使用相同牌号，请从数据库中选择需要编辑的记录。',
+        'Record identity conflict: multiple records use this grade. Select the record to edit in the database.',
+      )]);
+      return;
+    }
+    const existing = gradeMatches[0];
     const candidate = existing && duplicateAction !== 'duplicate'
       ? duplicateAction === 'merge'
         ? { ...existing, ...newProduct, id: existing.id, createdAt: existing.createdAt, categoryIds: existing.categoryIds,
@@ -442,6 +450,7 @@ export const ImportModal: React.FC<ImportModalProps> = React.memo(({
    */
   const generateImportProducts = () => {
     const products: Product[] = [];
+    const knownProducts = new Map(allProducts.map(product => [product.id, product]));
     const now = new Date().toISOString().split("T")[0];
     const errors: string[] = [];
     for (const fileContent of rawFileContents) {
@@ -473,19 +482,32 @@ export const ImportModal: React.FC<ImportModalProps> = React.memo(({
             };
           }
           const normalizedGrade = incoming.gradeName.trim().toUpperCase();
-          const matchesIncoming = (item: Product) => item.id === incoming.id || item.gradeName.trim().toUpperCase() === normalizedGrade;
-          const stagedIndex = products.findIndex(matchesIncoming);
-          const existingIndex = allProducts.findIndex(matchesIncoming);
-          const existing = stagedIndex >= 0 ? products[stagedIndex] : allProducts[existingIndex];
+          const idMatch = knownProducts.get(incoming.id);
+          const idKeepsGrade = idMatch?.gradeName.trim().toUpperCase() === normalizedGrade;
+          const gradeMatches = idKeepsGrade ? [] : [...knownProducts.values()].filter(item => item.gradeName.trim().toUpperCase() === normalizedGrade);
+          const existing = idMatch ?? gradeMatches[0];
           if (duplicateAction === 'duplicate') {
-            if (existing) {
-              products.push({ ...incoming, id: `imported-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}` });
-            } else {
-              products.push(incoming);
-            }
+            const candidate = existing
+              ? { ...incoming, id: `imported-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 7)}` }
+              : incoming;
+            products.push(candidate);
+            knownProducts.set(candidate.id, candidate);
             continue;
           }
           if (existing && duplicateAction === 'skip') continue;
+          // An explicit ID selects its record even when grades are deliberately
+          // duplicated. A rename into a different identity must not pick whichever
+          // record happens to come first, and grade-only matches must be unique.
+          const identityConflict = idMatch
+            ? !idKeepsGrade && gradeMatches.some(item => item.id !== idMatch.id)
+            : gradeMatches.length > 1;
+          if (identityConflict) {
+            throw new Error(L(
+              '记录标识与牌号存在冲突，请检查 ID 与牌号，或明确选择保留为新记录。',
+              'Record identity conflict: check the ID and grade, or explicitly keep it as a new record.',
+            ));
+          }
+          const stagedIndex = existing ? products.findIndex(item => item.id === existing.id) : -1;
           let candidate: Product;
           if (existing && duplicateAction === 'merge') {
             candidate = { ...existing, ...incoming,
@@ -499,6 +521,7 @@ export const ImportModal: React.FC<ImportModalProps> = React.memo(({
           }
           if (stagedIndex >= 0) products[stagedIndex] = candidate;
           else products.push(candidate);
+          knownProducts.set(candidate.id, candidate);
         } catch (error) {
           errors.push(`${fileContent.fileName}:${index + 1}: ${error instanceof Error ? error.message : String(error)}`);
         }
