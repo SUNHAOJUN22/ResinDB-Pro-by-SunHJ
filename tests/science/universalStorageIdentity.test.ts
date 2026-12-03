@@ -44,4 +44,17 @@ describe('open-market compound identity boundaries', () => {
     expect(saved).toHaveLength(1);
     expect(saved[0]).toMatchObject({ id: 'synthetic-a', grade: 'Changed::Grade', manufacturer: 'Changed Maker' });
   });
+
+  it.each([
+    [false, false], [false, true], [true, false], [true, true],
+  ])('rejects an edit that collides with another identity, reversed=%s normalized=%s', (reverse, normalize) => {
+    const rows = [record('synthetic-a', 'Alpha', 'Maker'), record('synthetic-b', 'Beta', 'Maker')];
+    for (const row of reverse ? [...rows].reverse() : rows) UniversalStorageBridge.saveOpenMarketRecord(row);
+    const before = localStorage.getItem(OPEN_KEY);
+    const conflicting = record('synthetic-b', normalize ? ' ALPHA ' : 'Alpha', normalize ? ' maker ' : 'Maker');
+    expect(() => UniversalStorageBridge.saveOpenMarketRecord(conflicting)).toThrow('CONFLICTING_MATERIAL_IDENTITY');
+    expect(localStorage.getItem(OPEN_KEY)).toBe(before);
+    expect(UniversalStorageBridge.getOpenMarketRecords().map(row => row.id).sort())
+      .toEqual(['synthetic-a', 'synthetic-b']);
+  });
 });

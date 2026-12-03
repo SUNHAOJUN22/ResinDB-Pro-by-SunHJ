@@ -150,7 +150,38 @@ function getPercentile(sorted: readonly number[], probability: number): number {
   const base = Math.floor(index);
   const fraction = index - base;
   const next = sorted[base + 1];
-  return next === undefined ? sorted[base] : sorted[base] + fraction * (next - sorted[base]);
+  if (next === undefined || fraction === 0) return sorted[base];
+  // Quartile fractions have exact small denominators. Average unscaled
+  // endpoints so subnormal weighted terms are not rounded before addition.
+  if (fraction === 0.25) return summarizeFinite([sorted[base], sorted[base], sorted[base], next])!.mean;
+  if (fraction === 0.5) return summarizeFinite([sorted[base], next])!.mean;
+  if (fraction === 0.75) return summarizeFinite([sorted[base], next, next, next])!.mean;
+  const difference = next - sorted[base];
+  return Number.isFinite(difference)
+    ? sorted[base] + fraction * difference
+    : (1 - fraction) * sorted[base] + fraction * next;
+}
+
+/** Center dimensionless coordinates before taking powers or standardizing.
+ * Anchoring preserves small spreads at large offsets; scaling also handles
+ * subnormals and opposite-sign values whose raw difference would overflow.
+ */
+function scaledCenteredSample(values: readonly number[]) {
+  const anchor = values[0];
+  let scale = 0;
+  for (const value of values) scale = Math.max(scale, Math.abs(value - anchor));
+  const useAnchor = Number.isFinite(scale);
+  if (!useAnchor) {
+    scale = 0;
+    for (const value of values) scale = Math.max(scale, Math.abs(value));
+  }
+  if (scale === 0) return { scale, deviations: values.map(() => 0), secondMomentSum: 0 };
+  const coordinates = values.map(value => useAnchor ? (value - anchor) / scale : value / scale);
+  const mean = summarizeFinite(coordinates)!.mean;
+  const deviations = coordinates.map(value => value - mean);
+  let secondMomentSum = 0;
+  for (const value of deviations) secondMomentSum += value * value;
+  return { scale, deviations, secondMomentSum };
 }
 
 function logGamma(value: number): number {
@@ -592,8 +623,8 @@ export const materialEngine = {
     const valid = finiteValues(values);
     if (valid.length === 0) return null;
     const sorted = [...valid].sort((left, right) => left - right);
-    const mean = valid.reduce((sum, value) => sum + value, 0) / valid.length;
-    const variance = valid.reduce((sum, value) => sum + (value - mean) ** 2, 0) / valid.length;
+    const mean = summarizeFinite(valid)!.mean;
+    const { scale, secondMomentSum } = scaledCenteredSample(valid);
     const q1 = getPercentile(sorted, 0.25);
     const median = getPercentile(sorted, 0.5);
     const q3 = getPercentile(sorted, 0.75);
@@ -602,7 +633,7 @@ export const materialEngine = {
       max: sorted[sorted.length - 1],
       mean,
       median,
-      stdDev: Math.sqrt(variance),
+      stdDev: scale * Math.sqrt(secondMomentSum / valid.length),
       iqr: q3 - q1,
       q1,
       q3,
@@ -643,14 +674,11 @@ export const materialEngine = {
     const valid = finiteValues(values);
     const count = valid.length;
     if (count < 3) return null;
-    const mean = valid.reduce((sum, value) => sum + value, 0) / count;
-    let secondMomentSum = 0;
+    const { deviations, secondMomentSum } = scaledCenteredSample(valid);
     let thirdMomentSum = 0;
     let fourthMomentSum = 0;
-    for (const value of valid) {
-      const centered = value - mean;
+    for (const centered of deviations) {
       const squared = centered * centered;
-      secondMomentSum += squared;
       thirdMomentSum += squared * centered;
       fourthMomentSum += squared * squared;
     }
@@ -672,11 +700,10 @@ export const materialEngine = {
   findOutliers: (values: number[], threshold: number = 3): number[] => {
     const valid = finiteValues(values);
     if (valid.length < 2 || !Number.isFinite(threshold) || threshold <= 0) return [];
-    const mean = valid.reduce((sum, value) => sum + value, 0) / valid.length;
-    const squaredDeviation = valid.reduce((sum, value) => sum + (value - mean) ** 2, 0);
-    const standardDeviation = Math.sqrt(squaredDeviation / (valid.length - 1));
+    const { deviations, secondMomentSum } = scaledCenteredSample(valid);
+    const standardDeviation = Math.sqrt(secondMomentSum / (valid.length - 1));
     if (standardDeviation === 0) return [];
-    return valid.filter((value) => Math.abs((value - mean) / standardDeviation) > threshold);
+    return valid.filter((_, index) => Math.abs(deviations[index] / standardDeviation) > threshold);
   },
 
   calculateCI: (points: [number, number][], slope: number, intercept: number) => (

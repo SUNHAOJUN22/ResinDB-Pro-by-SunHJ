@@ -273,9 +273,14 @@ export class UniversalStorageBridge {
       this.OPEN_STORAGE_KEY, () => this.defaultOpenMarketRecords(),
     );
     const key = normalizedRecordKey(validated);
-    const index = records.findIndex((candidate) =>
-      candidate.id === validated.id || normalizedRecordKey(candidate) === key,
-    );
+    const identityIndex = records.findIndex((candidate) => candidate.id === validated.id);
+    const tupleIndex = records.findIndex((candidate) => normalizedRecordKey(candidate) === key);
+    // A rename must not overwrite a different row or create duplicate IDs.
+    // Reject before writing so the outcome never depends on collection order.
+    if (identityIndex >= 0 && tupleIndex >= 0 && identityIndex !== tupleIndex) {
+      throw new Error('CONFLICTING_MATERIAL_IDENTITY');
+    }
+    const index = identityIndex >= 0 ? identityIndex : tupleIndex;
     if (index >= 0) records[index] = validated;
     else records.push(validated);
     localStorage.setItem(this.OPEN_STORAGE_KEY, JSON.stringify(records));
