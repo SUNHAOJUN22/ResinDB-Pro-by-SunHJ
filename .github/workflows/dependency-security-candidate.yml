@@ -46,11 +46,32 @@ jobs:
           npm install --global npm@11.6.4 --ignore-scripts
           npm --version
           npm ci --ignore-scripts
-          npm view dompurify@3.4.17 version dist.integrity --json > "$RUNNER_TEMP/dependency-candidate/dompurify-registry.json"
-          npm view vitest@4.1.12 version dist.integrity --json > "$RUNNER_TEMP/dependency-candidate/vitest-registry.json"
-          npm pkg set overrides.dompurify=3.4.17 devDependencies.vitest=4.1.12 'devDependencies.@vitest/coverage-v8=4.1.12'
+          cp package.json "$RUNNER_TEMP/dependency-candidate/before-package.json"
+          cp package-lock.json "$RUNNER_TEMP/dependency-candidate/before-lock.json"
+          npm view dompurify@3.5.0 version dist.integrity --json > "$RUNNER_TEMP/dependency-candidate/dompurify-registry.json"
+          npm pkg set overrides.dompurify=3.5.0
           npm install --package-lock-only --ignore-scripts --no-audit
-          npm update --package-lock-only --ignore-scripts --no-audit brace-expansion undici fflate
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          import assert from 'node:assert/strict';
+          const dir = process.env.RUNNER_TEMP + '/dependency-candidate';
+          const before = JSON.parse(fs.readFileSync(dir + '/before-lock.json', 'utf8'));
+          const after = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          const metadata = JSON.parse(fs.readFileSync(dir + '/dompurify-registry.json', 'utf8'));
+          const allowed = new Set(['node_modules/dompurify']);
+          for (const key of new Set([...Object.keys(before.packages), ...Object.keys(after.packages)])) {
+            if (!allowed.has(key)) assert.deepStrictEqual(after.packages[key], before.packages[key], `Unrelated lock change: ${key}`);
+          }
+          const entry = after.packages['node_modules/dompurify'];
+          assert.equal(metadata.version, '3.5.0');
+          assert.equal(entry.version, metadata.version);
+          assert.match(metadata['dist.integrity'], /^sha512-/);
+          assert.equal(entry.integrity, metadata['dist.integrity']);
+          assert.equal(entry.resolved, 'https://registry.npmjs.org/dompurify/-/dompurify-3.5.0.tgz');
+          const original = JSON.parse(fs.readFileSync(dir + '/before-package.json', 'utf8'));
+          original.overrides.dompurify = '3.5.0';
+          assert.deepStrictEqual(JSON.parse(fs.readFileSync('package.json', 'utf8')), original, 'Unexpected manifest change');
+          JS
           cp package.json package-lock.json "$RUNNER_TEMP/dependency-candidate/"
           git diff -- package.json package-lock.json > "$RUNNER_TEMP/dependency-candidate/dependency.patch"
       - name: Install exact candidate and execute full production validation
