@@ -13,6 +13,8 @@
     "test:watch": "vitest",
     "test:unit": "node scripts/run-test-files.mjs tests/unit",
     "test:science": "node scripts/run-test-files.mjs tests/science",
+    "test:experiments": "vitest run tests/science/experimentIngestion.test.ts tests/science/experimentRepository.test.ts tests/science/experimentProjection.test.ts tests/science/experimentWorkerClient.test.ts tests/science/experimentPersistProjection.test.ts tests/unit/experimentIngestionUI.test.tsx --pool=forks --maxWorkers=1",
+    "test:experiments:ui": "node scripts/experiment-ingestion-smoke.mjs",
     "test:coverage": "node scripts/prepare-artifacts.mjs && vitest run --coverage --pool=forks --maxWorkers=1 && npm run metrics:coverage",
     "benchmark:kmeans:smoke": "node scripts/run-kmeans-backend-benchmark.mjs --mode smoke",
     "benchmark:kmeans": "node scripts/run-kmeans-backend-benchmark.mjs --mode full",
@@ -88,12 +90,12 @@
   },
   "overrides": {
     "browserslist": "4.28.8",
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.2",
     "dompurify": "3.5.0",
     "nanoid": "3.3.18",
     "postcss-selector-parser": "7.1.6",
     "source-map-js": "1.2.2",
-    "minimatch": "11.0.8"
+    "minimatch": "11.0.12"
   },
   "engines": {
     "node": ">=22.13.0 <23"

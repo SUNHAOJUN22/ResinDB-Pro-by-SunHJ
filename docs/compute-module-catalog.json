@@ -1,7 +1,19 @@
 {
   "schemaVersion": "resindb-compute-catalog-1.0.0",
-  "updatedAt": "2026-10-23",
+  "updatedAt": "2026-12-09",
   "modules": [
+    {
+      "id": "experiment-ingestion",
+      "kind": "infrastructure",
+      "worker": "src/workers/experimentIngestionWorker.ts",
+      "hook": "src/lib/experiments/workerClient.ts",
+      "displaySurface": "src/components/modals/ExperimentIngestionModal.tsx",
+      "chartId": null,
+      "inputContract": "Bounded UTF-8 CSV or schema-v1 JSON long-table observations with explicit identity and field mappings.",
+      "outputContract": "Traceable import preview with raw and canonical quantities, quarantine, duplicates and blocking identity conflicts.",
+      "mathematicalContract": "SHA-256 source/identity fingerprints and finite, compatible quantity conversion through the existing core registry.",
+      "scientificBoundary": "Source declarations and repeated observations are preserved; incomplete quantities do not enter analysis, and synthetic data remain synthetic."
+    },
     {
       "id": "arrhenius",
       "kind": "scientific",

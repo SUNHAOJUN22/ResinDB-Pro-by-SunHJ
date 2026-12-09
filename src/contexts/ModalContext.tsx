@@ -3,6 +3,7 @@ import { Product } from '@/types/index';
 
 export type ModalType =
   | "import"
+  | "experimentIngestion"
   | "systemHealth"
   | "feedback"
   | "help"

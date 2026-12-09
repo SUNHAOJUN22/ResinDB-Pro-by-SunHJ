@@ -8,6 +8,7 @@ import {
   MessageSquare,
   Plus,
   History,
+  FlaskConical,
 } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { motion } from "motion/react";
@@ -197,6 +198,17 @@ export const TopBar: React.FC<TopBarProps> = ({
                   {t("importData")}
                 </span>
               </motion.button>
+              <button
+                type="button"
+                onClick={() => openModal("experimentIngestion")}
+                data-testid="open-experiment-ingestion"
+                title={language === 'zh' ? '高通量实验数据接入' : 'High-throughput experiment ingestion'}
+                aria-label={language === 'zh' ? '高通量实验数据接入' : 'High-throughput experiment ingestion'}
+                className="h-10 px-3 flex items-center gap-2 rounded-lg border border-teal-200 bg-teal-50 text-teal-700 dark:border-teal-800 dark:bg-teal-950 dark:text-teal-300 hover:bg-teal-100 dark:hover:bg-teal-900 focus-visible:ring-2 focus-visible:ring-teal-500"
+              >
+                <FlaskConical size={16} aria-hidden="true" />
+                <span className="text-xs whitespace-nowrap">{language === 'zh' ? '实验接入' : 'Experiments'}</span>
+              </button>
             </div>
 
             <div className="flex items-center gap-2 ml-2 flex-nowrap justify-end shrink-0">

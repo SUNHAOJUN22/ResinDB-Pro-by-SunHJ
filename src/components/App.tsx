@@ -48,6 +48,9 @@ const FilterPanel = lazy(() =>
 const ImportModal = lazy(() =>
   import("@/components/modals/ImportModal").then((m) => ({ default: m.ImportModal })),
 );
+const ExperimentIngestionModal = lazy(() =>
+  import("@/components/modals/ExperimentIngestionModal").then((m) => ({ default: m.ExperimentIngestionModal })),
+);
 const ProfileModal = lazy(() => import("@/components/modals/ProfileModal").then(module => ({ default: module.ProfileModal })));
 const AdminModal = lazy(() =>
   import("@/components/modals/AdminModal").then((m) => ({ default: m.AdminModal })),
@@ -180,6 +183,7 @@ const AppContent = memo(() => {
     handleBatchTagging,
     handleBatchReorder,
     handleImportData,
+    handleImportExperiments,
     minCompleteness,
     setMinCompleteness,
     formulas,
@@ -610,6 +614,13 @@ const AppContent = memo(() => {
           allProducts={allProducts}
           onImport={handleImportData}
         />
+        </DeferredMount>
+        <DeferredMount active={isModalOpen("experimentIngestion")}>
+          <ExperimentIngestionModal
+            isOpen={isModalOpen("experimentIngestion")}
+            onClose={() => closeModal("experimentIngestion")}
+            onImport={handleImportExperiments}
+          />
         </DeferredMount>
         <DeferredMount active={isModalOpen("profile")}>
         <ProfileModal

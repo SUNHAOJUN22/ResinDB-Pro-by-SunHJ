@@ -31,6 +31,14 @@ npm run dev -- --host 127.0.0.1
 
 Use Node 22.23.3 from `.nvmrc` (engine range >=22.13.0 <23). The initial demo workspace contains 13 demo records; always review the live count. KaTeX and its fonts are bundled locally, without a formula CDN. Build with `npm run build` and inspect with `npm run preview`; deployment settings are in [.env.example](.env.example).
 
+## High-throughput experiment ingestion prototype
+
+Open **Experiments** in the main toolbar to ingest CSV long tables or schema-v1 JSON files. The workflow provides per-file field mappings, background Worker validation, duplicate and conflict previews, atomic experiment storage, and import history. Each observation retains its batch, sample, run, replicate, raw value and unit, test conditions, instrument, source row and SHA-256 fingerprint. Conflicting content under one observation identity blocks the batch; incomplete quantities remain in quarantine.
+
+After saving, eligible observations can be sent to the existing scientific analysis workspace. Independent replicates and different condition sets remain separate. Publication rechecks the authoritative data source and only creates new records, preserving edited analysis records. Input limits are 20 files, 50,000 rows, 20 MiB per file and 40 MiB per batch. The current prototype ingests instrument-exported files; live instrument control and a server collector require their own adapters.
+
+See the [experiment ingestion guide and synthetic examples](docs/HIGH_THROUGHPUT_INGESTION.md). Run `npm run test:experiments` for focused contracts and, after building, `npm run test:experiments:ui` for real Chromium, IndexedDB and Worker verification.
+
 ## Working strategy
 
 1. Establish data identity, source, license and confidentiality. Distinguish DEMO / SYNTHETIC / MEASURED / IMPORTED records.

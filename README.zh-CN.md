@@ -31,6 +31,14 @@ npm run dev -- --host 127.0.0.1
 
 使用 `.nvmrc` 指定的 Node 22.23.3（引擎范围 >=22.13.0 <23）。首次进入演示工作区显示 13 条演示记录，实际数量始终以界面为准。KaTeX 与字体随本地构建打包，不依赖外部公式 CDN。生产构建运行 `npm run build`，用 `npm run preview` 预览；部署设置参见 [.env.example](.env.example)。
 
+## 高通量实验数据接入原型
+
+主工具栏的“实验接入”支持 CSV 长表和 JSON v1 批量文件、逐文件字段映射、后台 Worker 校验、重复与冲突预览、原子保存及接入历史。每条测量保留批次、样品、运行、重复序号、原始值和单位、测试条件、仪器、源行号及 SHA-256 摘要。相同身份的不同内容会阻止整批提交；不完整数量保存在隔离区。
+
+保存后可将合格记录送入现有科研分析。独立重复与不同条件分别组织，发布前读取权威数据并仅新增，避免覆盖已修改记录。一次接入最多 20 个文件、50,000 行，单文件 20 MiB、整批 40 MiB。当前接收仪器导出的文件；实时仪器控制和服务器采集接口属于后续适配层。
+
+使用步骤、字段合同与合成示例见[高通量实验接入指南](docs/HIGH_THROUGHPUT_INGESTION.md)。执行 `npm run test:experiments` 验证接入模块；构建后执行 `npm run test:experiments:ui` 验证真实 Chromium / IndexedDB / Worker 链路。
+
 ## 使用策略
 
 1. 先确认数据身份、来源、许可证与保密级别，区分 DEMO / SYNTHETIC / MEASURED / IMPORTED。

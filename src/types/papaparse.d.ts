@@ -22,10 +22,23 @@ declare module 'papaparse' {
     meta: ParseMeta;
   }
 
+  export interface ParseStepResult<T> {
+    data: T;
+    errors: ParseError[];
+    meta: ParseMeta;
+  }
+
+  export interface Parser {
+    abort(): void;
+    pause(): void;
+    resume(): void;
+  }
+
   export interface ParseConfig<T> {
     header?: boolean;
     skipEmptyLines?: boolean | 'greedy';
     dynamicTyping?: boolean;
+    step?: (results: ParseStepResult<T>, parser: Parser) => void;
     complete?: (results: ParseResult<T>, file?: File) => void;
     error?: (error: Error, file?: File) => void;
   }

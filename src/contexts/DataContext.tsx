@@ -62,6 +62,7 @@ interface DataContextType {
   handleBatchTagging: (ids: string[], tags: string[], mode: "append" | "overwrite" | "remove") => Promise<void>;
   handleBatchReorder: (updates: { id: string, priority: number }[]) => Promise<void>;
   handleImportData: (newProducts: Product[]) => Promise<boolean>;
+  handleImportExperiments: (newProducts: Product[]) => Promise<boolean>;
   clearFilters: () => void;
   selectSingleCategory: (id: string) => void;
   activeFilters: FilterItem[];
@@ -283,6 +284,27 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [runMutation, addToast, t, setShowSidebar]);
 
+  const handleImportExperiments = useCallback(async (incoming: Product[]): Promise<boolean> => {
+    try {
+      const { persistExperimentProducts } = await import('@/lib/experiments/persistProjection');
+      const created = await runMutation({
+        scope: null,
+        // Existing analysis records remain visible until authoritative readback.
+        project: rows => {
+          const known = new Set(rows.map(product => product.id));
+          return [...incoming.filter(product => !known.has(product.id)), ...rows];
+        },
+        write: confirmed => persistExperimentProducts(api, incoming, confirmed),
+      }, `Published ${incoming.length} experiment projections`);
+      addToast('success', t('importSuccess').replace('{count}', String(created.length)));
+      setShowSidebar(true);
+      return true;
+    } catch (error) {
+      addToast('error', t('importFailed', 'Import failed: ') + (error instanceof Error ? error.message : t('unknownError')));
+      return false;
+    }
+  }, [runMutation, addToast, t, setShowSidebar]);
+
   const clearFilters = useCallback(() => {
     setSearchQuery("");
     setSelectedCategoryIds(new Set());
@@ -395,6 +417,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     handleBatchTagging,
     handleBatchReorder,
     handleImportData,
+    handleImportExperiments,
     clearFilters,
     selectSingleCategory,
     activeFilters,
@@ -413,6 +436,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     handleBatchTagging,
     handleBatchReorder,
     handleImportData,
+    handleImportExperiments,
     clearFilters,
     selectSingleCategory,
     activeFilters,

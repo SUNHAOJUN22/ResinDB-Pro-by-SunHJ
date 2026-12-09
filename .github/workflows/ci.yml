@@ -81,6 +81,8 @@ jobs:
         run: npm run smoke
       - name: Chromium interactive UI smoke
         run: npm run test:ui
+      - name: High-throughput experiment ingestion in Chromium
+        run: npm run test:experiments:ui
 
       - name: Production dependency audit
         shell: bash
