@@ -1,68 +1,73 @@
 # ResinDB Pro by SunHJ
 
-[中文](README.zh-CN.md) · [English](README.en.md)
+[中文](README.zh-CN.md) · [English](README.en.md) · [GitHub Actions](https://github.com/SUNHAOJUN22/ResinDB-Pro-by-SunHJ/actions)
 
 ![Version 3.2.0](https://img.shields.io/badge/version-3.2.0-indigo)
 
-ResinDB 是 React / TypeScript 材料数据与科研筛选工作区，提供本地 IndexedDB 数据管理、可配置 REST 客户端、公式依赖图、单位检查、统计筛选和多种科学图表。目标是让每个数字能够追溯到原始声明，让每次计算说明样本、单位、算法与限制。当前仓库交付浏览器应用及计算模块；远程鉴权、数据库服务器和真实材料测量需要独立部署或提供。
+ResinDB Pro 把树脂牌号、实验测量和配方筛选放在一个浏览器工作区里。你可以导入一批聚丙烯试样，核对测试条件，比较刚度与冲击性能，再用已有数据选择下一组实验。原始数值、标准单位、模型预测和候选参数分别保留。
 
-![中文愿景与功能设计图](docs/assets/vision-zh.png)
+**本地使用**只需 Node.js 和浏览器。数据保存在当前站点的 IndexedDB，优化计算在浏览器的 Web Worker 中运行。服务器问答、远程数据库和组织认证需要另行部署。
 
-上图为 AI 设计的愿景示意；其文字与公式用于解释方向，不代表实验结果或验收截图。实际功能以以下代码说明和运行结果为准。
+## 启动工作区
 
-![材料数据与计算路径](docs/localized-vision/resindb-vision-zh.svg)
+使用 [.nvmrc](.nvmrc) 指定的 Node.js 22.23.3，在 Windows PowerShell 或 Linux 终端中运行下列命令。
 
-![代码交付边界](docs/current-main/resindb-current-main-zh.svg)
-
-## 架构可视化：来源、计算与证据
-
-![ResinDB-Pro-by-SunHJ 科学架构可编辑示意](docs/assets/atlas-v2/architecture-zh.svg)
-
-可编辑概念图，不是外部求解器结果；实际资格必须依据源代码、条件与测试记录核验。
-
-## 从数据到可解释决策
-
-```mermaid
-flowchart LR
-  A["数据来源与原始记录"] --> B["单位、测试条件与有效性"]
-  B --> C["公式依赖图与计算工作器"]
-  C --> D["统计图、有效样本和筛选"]
-  D --> E{"科学解释与适用域"}
-  E -->|"拒绝缺失或外推"| B
-  E -->|"通过复核"| F["有证据的决策"]
-  classDef core fill:#0F766E,color:#fff,stroke:#5EEAD4;
-  class B,C,D core;
-```
-
-这是**技术架构示意，不是实验测量图**。区分 DEMO/SYNTHETIC 与真实 MEASURED 数据，遇到 `UNKNOWN`/`INVALID` 不得猜测单位或把缺失值补成零。修改后应分别执行 `npm run validate:docs`、`npm run validate:compute`、`npm test`、`npm run build`，浏览器交互另以 UI 测试为准。
-
-## 安装与运行
-
-```bash
-nvm install
-nvm use
+```sh
+git clone https://github.com/SUNHAOJUN22/ResinDB-Pro-by-SunHJ.git
+cd ResinDB-Pro-by-SunHJ
 npm ci
 npm run dev -- --host 127.0.0.1
 ```
 
-使用 `.nvmrc` 指定的 Node 22.23.3（引擎范围 >=22.13.0 <23）。首次进入演示工作区显示 13 条演示记录，实际数量始终以界面为准。KaTeX 与字体随本地构建打包，不依赖外部公式 CDN。生产构建运行 `npm run build`，用 `npm run preview` 预览；部署设置参见 [.env.example](.env.example)。
+打开终端打印的本地地址，通常为 [http://127.0.0.1:3000](http://127.0.0.1:3000)。选择 **Demo Admin** 进入工作区。三个演示角色用于体验界面权限。首次使用可跳过引导，直接点击右下角 **AI**。
 
-## 高通量实验数据接入原型
+## 第一次实验设计
 
-主工具栏的“实验接入”支持 CSV 长表和 JSON v1 批量文件、逐文件字段映射、后台 Worker 校验、重复与冲突预览、原子保存及接入历史。每条测量保留批次、样品、运行、重复序号、原始值和单位、测试条件、仪器、源行号及 SHA-256 摘要。相同身份的不同内容会阻止整批提交；不完整数量保存在隔离区。
+用内置的 PP / SEBS 合成示例熟悉筛选过程。示例包含 11 个设计点，SEBS 从 10 wt% 增至 40 wt%，PP 补足 100 wt%。所有响应由[教学函数](src/lib/designExample.ts)生成，示例与工作区数据相互独立。
 
-保存后可将合格记录送入现有科研分析。独立重复与不同条件分别组织，发布前读取权威数据并仅新增，避免覆盖已修改记录。一次接入最多 20 个文件、50,000 行，单文件 20 MiB、整批 40 MiB。当前接收仪器导出的文件；实时仪器控制和服务器采集接口属于后续适配层。
+1. 打开 **AI → 本地单目标 → 试用 PP / SEBS 合成示例**。确认“固定组分总量”已勾选，目标选“冲击响应”，方向选“最大化”。
+2. 选择 2,000 个候选，输入随机种子 `pp-sebs-01`，点击 **运行优化**。先看按设计点分组的验证误差，再看候选表中的均值、标准差和期望改进。
+3. 切换至 **本地双目标** 并载入同一示例。将冲击响应与弯曲模量都设为最大化，检查提高一项性能时需要牺牲多少另一项性能。前沿只比较本轮预测候选。
+4. 点击 **导出完整结果 JSON**。文件包含筛选后的训练行、记录编号、条件、单位、上下限、总量、算法版本、随机种子和候选结果。使用相同顺序的训练数据与相同参数可复算。分享文件前检查数据权限。
 
-使用步骤、字段合同与合成示例见[高通量实验接入指南](docs/HIGH_THROUGHPUT_INGESTION.md)。执行 `npm run test:experiments` 验证接入模块；构建后执行 `npm run test:experiments:ui` 验证真实 Chromium / IndexedDB / Worker 链路。
+[查看优化器使用指南](docs/LOCAL_OPTIMIZATION.md) · [查看高通量实验接入指南](docs/HIGH_THROUGHPUT_INGESTION.md)
 
-## 使用策略
+## 处理自己的数据
 
-1. 先确认数据身份、来源、许可证与保密级别，区分 DEMO / SYNTHETIC / MEASURED / IMPORTED。
-2. 导入后核对原始字段、单位、方法、温度和载荷；平面 CSV 的单位必须出现在源表头声明中，不从属性名猜测。
-3. 编辑样本或批量修改后查看重建的 quantity 状态；UNKNOWN / INVALID 先解决原因再分析。
-4. 新建公式声明输出单位；无量纲明确填 `1`。先用“测试”查看状态，再保存依赖图。
-5. 选择实际有效的 X/Y 属性；查看散点的有效样本数，再运行聚类、Pareto、TOPSIS 或 Mahalanobis。
-6. 记录条件、随机种子、归一化、输入集合和排除原因；导出后与原始记录复核。
+| 任务 | 从哪里开始 | 核对结果 |
+|---|---|---|
+| 导入实验长表 | 工具栏“实验接入”，先试用[合成 CSV](examples/experiments/synthetic-polypropylene.csv) | 6 条输入中 4 条可分析，2 条因测试条件或属性合同缺失而隔离 |
+| 查看不同牌号 | 数据中心筛选类别和牌号，选择候选记录 | 对照原始声明、单位、方法、温度和载荷 |
+| 比较性能 | 科研可视化中搜索散点、TOPSIS、相关矩阵或 Mahalanobis | 读取实际入选样本数和排除原因，区分实测、规则代理和拟合值 |
+| 自定义指标 | 指标公式中声明单位并测试 | 检查依赖关系和量纲，避免将目标及其派生量同时作为输入 |
+| 提出下一组实验 | AI 本地优化，或在科研可视化中搜索 `bayes`、`moo` | 优先使用可控工艺参数或真实组分，核对范围、配比总量和现场可行性 |
+
+单次实验接入最多 20 个文件、50,000 行，单文件 20 MiB，整批 40 MiB。精确高斯过程每次拟合同一条件组内至多 512 条完整记录。组内至少需要 3 个不同设计点。保留重复测量，验证时同一设计点的重复记录进入同一折。跨条件、跨单位或跨来源的记录需要分别检查。
+
+## 本地计算与服务器问答
+
+- **本地优化**无需密钥。修改目标、上下限、条件组或随机种子后旧结果会清空。候选用于安排下一轮实验。模型标准差描述代理模型的不确定性，无法替代真实测量误差或独立验证。
+- **服务器问答**仅通过同源 `POST /api/ai/proxy`。界面可预览最多 10 条具有公开标记且通过数量校验的记录。问题文本会发送到服务器，请勿写入保密配方或客户资料。模型凭据应保存在服务端。参见[环境变量](.env.example)与[部署说明](SECURITY.md)。
+- **备份**请先导出原始数据。清除站点数据、切换浏览器或更换端口会影响本地记录的可见性。优化报告仅保留当前建模所需的数据。
+
+## 复验与构建
+
+```sh
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm run preview -- --host 127.0.0.1
+```
+
+原生浏览器验收需要 Chromium 与中英文字体。可通过 `CHROME_BIN` 指定浏览器。运行 `npm run validate:ci` 进行完整校验，另运行 `npm run test:experiments:ui` 验证实验接入，运行 `npm run audit:prod` 审计生产依赖。详细门槛见[验收说明](docs/VALIDATION.md)。查看 Actions 时请核对提交编号。
+
+## 数据层与代码层分离
+
+[版本化数据](data/resins/)与[数据清单](data/manifest.json)保留原始声明。[数量合同](src/lib/quantityRecord.ts)和[数据准入](src/lib/propertyAdmission.ts)控制计算输入。[计算模块目录](docs/compute-module-catalog.json)列出内核、Worker 和图表入口。[工作台说明](docs/WORKBENCH_OPTIMIZATION.md)记录加载与性能测试。
+
+<details>
+<summary>计算方法、公式与适用范围</summary>
 
 ## 数理程式与科学边界
 
@@ -247,47 +252,19 @@ $$
 
 依赖热图对拷贝后的有效数量做有限差分扰动，保留原记录；公式输出与规则代理分别标记。x=0、输出为 0、无效数量或不可计算依赖显示不可用。代码测试与数据审计是软件验收证据，不是材料性能认证。
 
-## 双语图形使用与验收
+</details>
 
-高级图的标题、副标题、图例、提示框、轴说明和无障碍描述随当前语言重新生成；内置 ECharts 本地化与“保存图片”也会随语言切换。用户提供的材料名称保持原文，已登记属性通过属性翻译映射显示。公式、单位和专有名称可以跨语言保留。Copula、RSM、Sobol、马氏距离、相似性网络、WLF、Pareto、Prony、SPC、岭回归、Arrhenius、Kissinger、贝叶斯模型和降解情景均有双语真实 ECharts SVG 回归。
+<details>
+<summary>数据流与系统架构图</summary>
 
-验收先在科研可视化中选择 Copula 或 RSM，使用有效成对／三元观测计算，再切换中文和英文并悬停模型单元。真实 Chromium 套件检查非空原生 Canvas 像素、实际绘制文字、提示框和无障碍语言，并保存两种语言的截图。SVG SSR 测试在 Node 环境运行；它验证真实 ECharts 配置，不证明浏览器 Canvas 或已安装中文字体的效果。浏览器套件承担这些验证，未使用 Canvas 替身代替真实绘图。
+下列图片为架构与愿景示意。实际按钮与数值见上面的操作示例。[历史界面归档](README.visual-archive.md)
 
-## 数据层与代码层分离
+![中文愿景与功能设计图](docs/assets/vision-zh.png)
 
-`data/resins/` 保存版本化声明和分类树，`data/manifest.json` 与数据校验脚本维护数据契约；`src/lib/quantityRecord.ts` 定义数量边界。`src/lib/propertyAdmission.ts` 统一计算准入和编辑后重建；`src/lib/formula/` 与 `formulaParser.ts` 维护解析、量纲和依赖执行。`src/compute/`、`src/workers/`、`src/hooks/workers/` 分离核函数、消息与 React 生命周期。模块清单见 [docs/compute-module-catalog.json](docs/compute-module-catalog.json)。
+![材料数据与计算路径](docs/localized-vision/resindb-vision-zh.svg)
 
-### 导入、编辑与后端边界
+![代码交付边界](docs/current-main/resindb-current-main-zh.svg)
 
-JSON 导入/导出保留完整 Product；CSV 另含 `GovernanceJSON`、`PropertiesJSON`、`RecordJSON`，供原生结构往返；XML 进行转义并携带属性 Metadata 和 Governance，当前导入入口支持 JSON/CSV/TXT，不承诺 XML 自动导入。结构化输入损坏时拒绝，不能降级成丢失单位的平面记录。合并使用较严格保密级别，混合来源保留 UNKNOWN，并设置 NOT_FOR_RELEASE。编辑未改字段保留 method、load、sampleId、batchId、provenanceRefs；已改数量重新计算状态。
+![材料数据来源与计算资格四阶段概念图](docs/assets/atlas-v2/architecture-zh.svg)
 
-IndexedDB 是本地持久化后端；REST 适配器是客户端契约。远程读取回退必须显式启用，远程写入失败不会悄悄写到本地。AI 数据外发有独立治理检查；预置内容、规则代理和生成建议均需按其来源解读。
-
-手动录入与文件导入都先进入预览，适配器确认保存后才显示完成。本地导入在一个 IndexedDB 事务中新增或更新记录，提交后更新缓存。远程导入沿用现有更新/新增接口，不假定后端提供跨请求事务；失败会明确显示并尝试重新读取已保存记录。
-
-## 验收、测试与可交付判断
-
-```bash
-npm run validate:ci
-npm audit --omit=dev --audit-level=high
-npm ls --all
-node --test scripts/tests/*.node.mjs
-```
-
-`validate:ci` 执行文档/Unicode/源代码/科学 UI/计算/数据契约、ESLint、TypeScript、Vitest、构建及 smoke、K-Means 基准 smoke、分类测试、覆盖率、三个 Chromium 界面套件与完整依赖安全审计。门槛定义留在原配置中，不通过降低覆盖率、隐藏失败或替换空测试制造通过。浏览器验收需要可执行 Chromium（可设置 `CHROME_BIN`）及可用中英文字体；只有 canvas 元素存在不足以证明图已画出，散点须验证真实像素与有效点数。
-
-锁文件固定 DOMPurify 3.4.17，包含 [GHSA-cg2g-xh64-v4q7](https://github.com/advisories/GHSA-cg2g-xh64-v4q7) 与 [GHSA-mrv2-3pqr-j5jr](https://github.com/advisories/GHSA-mrv2-3pqr-j5jr) 的修复版本；依赖候选流程使用同一版本。每次交付仍须重新运行生产和完整依赖审计，版本固定不能替代最新漏洞检查。
-
-报告和覆盖率写入本地 `artifacts/`、`coverage/`；每次结果对应具体代码和运行环境。最终交付应核对 GitHub main 的确切提交及该提交 Actions 结果，不能把旧提交结果充当新代码验收。六小时运行只能按真实起止时间与日志认定，README 不预先宣称完成时长。详见 [验收契约](docs/VALIDATION.md)。
-
-## 已实现范围与后续愿景
-
-当前聚焦可追溯材料筛选、数值边界、局部持久化和可复核科学展示。单位系统是有限注册表：未实现通用复合单位语法、摄氏仿射转换、化学计量 mol/eq 全维度或自动实验认证。安全材料选型、法规合规与寿命结论需要独立试验和领域审查。下一步愿景是用真实测量、明确接口和可版本化证据扩展计算闭环，而不是把愿景图当作功能证明。
-
-[历史图像归档](README.visual-archive.md) 保留旧版界面截图与旧概念图；其标签明确说明并非本次运行证据。
-
-## 工作台与数值性能优化
-
-分析方法已分组并支持搜索，方法说明和公式随当前分析切换。重型工具首次使用时加载，关闭后保留草稿；首屏静态 JavaScript 预算覆盖完整依赖链。Mahalanobis 使用数值逆生存函数并严格区分缺失与真实零。详见[工作台优化与验证合同](docs/WORKBENCH_OPTIMIZATION.md)。这些是软件改动，不授予科学或工程认证。
-
-共享的 CommonJS 与 `tslib` 辅助函数单独放入 `runtime-helpers`。构建同时检查首屏入口和 ECharts 厂商代码的静态依赖链，拒绝厂商代码反向导入应用入口或按需加载的应用模块，避免图表注册与共享辅助函数之间的循环初始化。原有构建体积预算保持不变。
+</details>

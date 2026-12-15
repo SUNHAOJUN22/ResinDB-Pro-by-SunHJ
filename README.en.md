@@ -1,52 +1,73 @@
 # ResinDB Pro by SunHJ
 
-[中文](README.zh-CN.md) · [English](README.en.md)
+[中文](README.zh-CN.md) · [English](README.en.md) · [GitHub Actions](https://github.com/SUNHAOJUN22/ResinDB-Pro-by-SunHJ/actions)
 
 ![Version 3.2.0](https://img.shields.io/badge/version-3.2.0-indigo)
 
-ResinDB is a React / TypeScript materials-data and scientific-screening workspace with local IndexedDB storage, a configurable REST client, formula dependency graphs, unit checking, statistical screening and scientific charts. Its goal is to connect each number to its declaration and each calculation to a cohort, units, algorithm and limits. This repository delivers the browser application and computation modules; remote authentication/database servers and real material measurements require separate provision.
+ResinDB Pro is a browser workspace for comparing resin grades, checking experimental records and selecting the next experiment. Import measurements, inspect units and test conditions, then explore the trade-off between stiffness and impact response. Raw declarations, canonical values and predictions remain distinct.
 
-![Vision and implemented workflow concept](docs/assets/vision-en.png)
+**Local analysis** runs in Web Workers and stores records in IndexedDB. Server Q&A, a remote database and organizational authentication require separate services.
 
-The AI-designed image illustrates the project vision. Its text and equations explain the concept; it is not an experimental result or acceptance screenshot. Implemented behavior is described below and must be checked against execution evidence.
+## Start the workspace
 
-![Materials data and computation path](docs/localized-vision/resindb-vision-en.svg)
+Use Node.js 22.23.3 as pinned in [.nvmrc](.nvmrc). Run these commands in Windows PowerShell or a Linux terminal.
 
-![Code delivery boundary](docs/current-main/resindb-current-main-en.svg)
-
-## Visual architecture: traceable science boundary
-
-![ResinDB-Pro-by-SunHJ editable architecture overview](docs/assets/atlas-v2/architecture-en.svg)
-
-Editable architecture schematic, not a solver result or experimental measurement. Verification must be tied to source code, declared conditions and exact-commit test evidence.
-
-## Install and run
-
-```bash
-nvm install
-nvm use
+```sh
+git clone https://github.com/SUNHAOJUN22/ResinDB-Pro-by-SunHJ.git
+cd ResinDB-Pro-by-SunHJ
 npm ci
 npm run dev -- --host 127.0.0.1
 ```
 
-Use Node 22.23.3 from `.nvmrc` (engine range >=22.13.0 <23). The initial demo workspace contains 13 demo records; always review the live count. KaTeX and its fonts are bundled locally, without a formula CDN. Build with `npm run build` and inspect with `npm run preview`; deployment settings are in [.env.example](.env.example).
+Open the address printed by Vite, usually [http://127.0.0.1:3000](http://127.0.0.1:3000). Select **Demo Admin**. The three roles demonstrate the interface only. Open **AI** in the lower right corner to start a local experiment.
 
-## High-throughput experiment ingestion prototype
+## Design a first experiment
 
-Open **Experiments** in the main toolbar to ingest CSV long tables or schema-v1 JSON files. The workflow provides per-file field mappings, background Worker validation, duplicate and conflict previews, atomic experiment storage, and import history. Each observation retains its batch, sample, run, replicate, raw value and unit, test conditions, instrument, source row and SHA-256 fingerprint. Conflicting content under one observation identity blocks the batch; incomplete quantities remain in quarantine.
+The built-in PP / SEBS example has 11 designs. SEBS ranges from 10 to 40 wt% and PP makes up the balance to 100 wt%. A [teaching function](src/lib/designExample.ts) generates both responses. Trying the example leaves the database unchanged.
 
-After saving, eligible observations can be sent to the existing scientific analysis workspace. Independent replicates and different condition sets remain separate. Publication rechecks the authoritative data source and only creates new records, preserving edited analysis records. Input limits are 20 files, 50,000 rows, 20 MiB per file and 40 MiB per batch. The current prototype ingests instrument-exported files; live instrument control and a server collector require their own adapters.
+1. Select **AI → Local · single → Try the synthetic PP / SEBS example**. Keep the total fixed and maximize impact response.
+2. Set 2,000 candidates and seed `pp-sebs-01`. Run the optimizer. Compare the grouped validation MAE with the training-mean baseline before reading the predicted means, standard deviations and expected improvement.
+3. Open **Local · two targets** and load the example again. Maximize both impact response and flexural modulus. Inspect the trade-off among predicted candidates on the Pareto front.
+4. Select **Export full JSON**. The report includes local record IDs, training rows, units, conditions, bounds, total, model version, seed and results. Keep row order and settings fixed for a replay. Review the contents before sharing.
 
-See the [experiment ingestion guide and synthetic examples](docs/HIGH_THROUGHPUT_INGESTION.md). Run `npm run test:experiments` for focused contracts and, after building, `npm run test:experiments:ui` for real Chromium, IndexedDB and Worker verification.
+[Optimization guide](docs/LOCAL_OPTIMIZATION.md) · [High-throughput ingestion](docs/HIGH_THROUGHPUT_INGESTION.md)
 
-## Working strategy
+## Work with your data
 
-1. Establish data identity, source, license and confidentiality. Distinguish DEMO / SYNTHETIC / MEASURED / IMPORTED records.
-2. After import, verify fields, units, methods, temperature and load. Flat CSV units must be declared in source headers; property names do not supply units.
-3. After edits or batch updates, inspect refreshed quantity states. Resolve UNKNOWN / INVALID reasons before analysis.
-4. Declare every formula output unit; enter `1` for dimensionless output. Use Test to inspect status before saving the dependency graph.
-5. Select valid X/Y properties and inspect the eligible-point count before clustering, Pareto, TOPSIS or Mahalanobis screening.
-6. Record conditions, seeds, normalization, cohorts and exclusions; compare exported records with their original declarations.
+| Task | Entry point | What to verify |
+|---|---|---|
+| Import measurements | Try the [synthetic CSV](examples/experiments/synthetic-polypropylene.csv) in experiment ingestion | Four of six observations qualify for analysis. Two remain quarantined. |
+| Inspect grades | Filter the data grid by category or grade | Check original declarations, units, methods, temperature and load. |
+| Screen properties | Use scatter plots, TOPSIS, correlations or Mahalanobis screening | Read the eligible count and distinguish observations, proxies and fitted values. |
+| Define an index | Test its expression and declared output unit | Check dependencies and dimensions. Keep the target separate from derived inputs. |
+| Plan experiments | Use the assistant or search for `bayes` or `moo` in Scientific Visualization | Use controllable inputs. Check bounds, mixture totals and feasibility. |
+
+Ingestion supports 20 files and 50,000 rows per batch, up to 20 MiB per file and 40 MiB total. The exact Gaussian Process fits up to 512 complete records within a comparable group and needs at least three distinct designs. Replicates of one design stay in the same validation fold.
+
+## Local models and optional server Q&A
+
+- **Local optimization** requires no key. Changing targets, bounds, groups or seeds invalidates the result. Model standard deviations describe surrogate uncertainty. Check proposals with independent measurements.
+- **Server Q&A** uses same-origin `POST /api/ai/proxy`. Preview up to 10 public records with validated numeric measurements. The server also receives the question. Keep confidential details out of free text and store credentials on the server. See [environment settings](.env.example) and [deployment notes](SECURITY.md).
+- **Backup** the original records before clearing site data. IndexedDB is scoped to the browser and origin, including the port. Design reports contain only the data needed to reproduce a run.
+
+## Test and build
+
+```sh
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm run preview -- --host 127.0.0.1
+```
+
+Browser checks require Chromium and CJK fonts. Use `CHROME_BIN` for a custom executable. Run `npm run validate:ci`, then `npm run test:experiments:ui` and `npm run audit:prod`. Match the Actions run to the exact revision and review the [validation contract](docs/VALIDATION.md).
+
+## Separate data and code layers
+
+[Versioned data](data/resins/) and the [manifest](data/manifest.json) preserve declarations. [Quantity contracts](src/lib/quantityRecord.ts) and [admission rules](src/lib/propertyAdmission.ts) determine which measurements enter computations. The [module catalog](docs/compute-module-catalog.json) maps kernels to workers and charts. See [workbench performance](docs/WORKBENCH_OPTIMIZATION.md) for loading and benchmarks.
+
+<details>
+<summary>Mathematical methods and limits</summary>
 
 ## Mathematical methods and scientific boundaries
 
@@ -231,47 +252,19 @@ $$
 
 Dependency heatmaps perturb copied admitted quantities using finite differences and preserve source records. Formula outputs and rule-generated proxies are labeled separately. Zero input/output baselines, rejected quantities and unavailable dependencies remain unavailable. Software tests and data audits establish software checks, not material certification.
 
-## Bilingual figure workflow and validation
+</details>
 
-Advanced figure titles, subtitles, legends, tooltips, axis descriptions and accessibility descriptions regenerate when the language changes. ECharts' built-in locale and Save as image control switch with it. User-supplied material names remain unchanged; registered properties use the property translation map. Equations, units and proper names may remain common to both languages. Real ECharts SVG regressions cover Copula, RSM, Sobol, Mahalanobis, similarity networks, WLF, Pareto, Prony, SPC, ridge attribution, Arrhenius, Kissinger, Bayesian models and degradation scenarios in both languages.
+<details>
+<summary>Data flow and architecture diagrams</summary>
 
-For acceptance, open Copula or RSM in Scientific Visualization, calculate from finite paired or triple observations, switch between Chinese and English, and hover over model cells. The real Chromium suite checks nonempty native Canvas pixels, text actually drawn, hover tooltips and accessibility language, and captures both locales. SVG SSR tests run in Node and validate real ECharts options; they do not establish browser Canvas behavior or installed CJK font rendering. The browser suites test those paths without substituting mocked Canvas drawing.
+The images illustrate the architecture and design goals. Use the runnable example above for current behavior. [Historical screenshots](README.visual-archive.md)
 
-## Separate data and code layers
+![Vision and implemented workflow concept](docs/assets/vision-en.png)
 
-`data/resins/` contains versioned declarations and taxonomy, governed by `data/manifest.json` and data validators. `src/lib/quantityRecord.ts` defines quantity boundaries; `src/lib/propertyAdmission.ts` centralizes admission and recanonicalization after edits. `src/lib/formula/` and `formulaParser.ts` implement parsing, dimensions and dependency execution. `src/compute/`, `src/workers/` and `src/hooks/workers/` separate kernels, messages and React lifecycle. See [docs/compute-module-catalog.json](docs/compute-module-catalog.json).
+![Materials data and computation path](docs/localized-vision/resindb-vision-en.svg)
 
-### Import, editing and backend boundaries
+![Code delivery boundary](docs/current-main/resindb-current-main-en.svg)
 
-JSON import/export preserves complete Product records. CSV includes `GovernanceJSON`, `PropertiesJSON` and `RecordJSON` for structured round trips. XML escapes values and includes property Metadata and Governance; the import UI supports JSON/CSV/TXT and does not promise automatic XML import. Corrupt structured input is rejected instead of flattened into a record with missing units. Merges retain the stricter confidentiality, mark mixed sources UNKNOWN and set NOT_FOR_RELEASE. Unchanged edit fields preserve method, load, sampleId, batchId and provenanceRefs; changed quantities are recanonicalized.
+![ResinDB-Pro-by-SunHJ editable architecture overview](docs/assets/atlas-v2/architecture-en.svg)
 
-Manual entry and file import both reach a preview before persistence. Completion is shown only after the adapter confirms success. Local imports apply inserts and updates in one IndexedDB transaction and update caches after commit. Remote imports use the existing update/create endpoints; a backend transaction spanning those requests is not assumed. A failed remote sequence remains visible and attempts to reconcile persisted records.
-
-IndexedDB provides local persistence; the REST adapter is a client contract. Remote-read fallback must be explicitly enabled; failed remote writes never silently write locally. AI egress has separate governance checks. Interpret presets, proxies and generated suggestions according to their sources.
-
-## Acceptance, tests and delivery decisions
-
-```bash
-npm run validate:ci
-npm audit --omit=dev --audit-level=high
-npm ls --all
-node --test scripts/tests/*.node.mjs
-```
-
-`validate:ci` runs docs/Unicode/source/scientific-UI/compute/data contracts, ESLint, TypeScript, Vitest, build and smoke, K-Means benchmark smoke, grouped tests, coverage, three Chromium UI suites and the full dependency audit. Original thresholds remain in configuration: passing requires real checks, not reduced coverage gates, hidden failures or empty test substitutes. Browser acceptance needs executable Chromium (`CHROME_BIN`) and Chinese/English fonts. A canvas element alone does not establish rendered data; scatter evidence must inspect real pixels and eligible-point counts.
-
-The lockfile pins DOMPurify 3.4.17, the patched release for [GHSA-cg2g-xh64-v4q7](https://github.com/advisories/GHSA-cg2g-xh64-v4q7) and [GHSA-mrv2-3pqr-j5jr](https://github.com/advisories/GHSA-mrv2-3pqr-j5jr); the dependency candidate workflow uses the same version. Rerun production and complete dependency audits for every delivery. A version pin does not replace current vulnerability checks.
-
-Reports and coverage are generated in local `artifacts/` and `coverage/`. Every result belongs to a particular source revision and environment. Delivery must verify the exact GitHub main commit and its Actions result; old results do not certify new code. A six-hour run requires real timestamps and logs, not a README assertion. See the [validation contract](docs/VALIDATION.md).
-
-## Implemented scope and next steps
-
-The current scope is traceable materials screening, numerical boundaries, local persistence and reviewable scientific displays. Units use a finite registry: general compound-unit grammar, affine Celsius conversion, full mol/eq chemical dimensions and automatic experimental certification are not implemented. Safety-critical selection, compliance and service-life conclusions require independent experiments and domain review. The next-stage vision is to connect real measurements, explicit interfaces and versioned evidence; artwork does not demonstrate implementation.
-
-The [historical image archive](README.visual-archive.md) preserves earlier UI screenshots and concept diagrams with explicit historical labels. They are not evidence from the current execution.
-
-## Workbench and numerical performance
-
-Analysis methods are grouped and searchable, with method-specific explanations and formulas. Heavy tools load on first use and preserve drafts after closing. The initial static JavaScript budget covers the complete import closure. Mahalanobis uses a numerical inverse survival function and separates missing values from real zero. See the [workbench optimization and validation contract](docs/WORKBENCH_OPTIMIZATION.md). These software changes do not confer scientific or engineering certification.
-
-Shared CommonJS and `tslib` helpers live in `runtime-helpers`. The build checks both the startup entry and the ECharts vendor dependency closure, rejecting vendor imports of an application entry or a lazy application module. This prevents circular initialization between chart registration and shared helpers. Existing bundle size budgets remain unchanged.
+</details>

@@ -123,7 +123,14 @@ export async function loadResinDataCatalog(
       });
       if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
       const raw: unknown = await response.json();
-      return validateDocument(raw, kind, validateData).data;
+      const document = validateDocument(raw, kind, validateData);
+      if (kind === 'resin-seed-products' && document.sourceType === 'curated-demo' && isProductArray(document.data)) {
+        for (const product of document.data) {
+          product.governance ??= { sourceType: 'DEMO', recordStatus: 'DEMO', confidentiality: 'UNKNOWN',
+            license: 'UNKNOWN', provenanceRefs: [asset] };
+        }
+      }
+      return document.data;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       failures.push({ asset, message });

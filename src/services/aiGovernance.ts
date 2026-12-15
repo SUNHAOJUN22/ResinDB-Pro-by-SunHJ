@@ -206,6 +206,7 @@ export async function governedAiFetch(input: {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       'X-ResinDB-Request-Id': envelope.requestId,

@@ -88,7 +88,7 @@ describe('numerical performance contracts', () => {
     expect(second).toEqual(first);
     expect((first.suggestions as unknown[])).toHaveLength(5);
     expect(first.reproducibility).toMatchObject({
-      modelVersion: 'bayesian-optimization-rbf-ei-2.1.0',
+      modelVersion: 'bayesian-optimization-rbf-ei-3.0.0',
     });
     expect(first.performance).toMatchObject({
       candidatesEvaluated: 120,
@@ -129,7 +129,7 @@ describe('numerical performance contracts', () => {
     expect(second).toEqual(first);
     expect((first.evaluatedCandidates as unknown[])).toHaveLength(20);
     expect(first.reproducibility).toMatchObject({
-      modelVersion: 'multiobjective-rbf-gp-2.1.0',
+      modelVersion: 'multiobjective-rbf-gp-3.0.0',
     });
     expect(first.performance).toMatchObject({
       candidatesEvaluated: 150,

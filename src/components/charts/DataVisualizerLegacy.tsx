@@ -36,8 +36,6 @@ import {
   Combine,
   Flame,
   Factory,
-  BrainCircuit,
-  GitMerge,
   Zap
 } from "lucide-react";
 import * as echarts from "@/lib/echarts";
@@ -77,13 +75,7 @@ export type ViewChartType = SCChartType | "canvas_scatter" | "correlation" | "si
 import { PCA } from "@/lib/math/pca";
 import { useKMeansWorker } from '@/hooks/workers/useKMeansWorker';
 import { materialEngine } from "@/lib/materialScience";
-import { useBayesWorker } from '@/hooks/workers/useBayesWorker';
-
-const BayesChart = lazy(() => import("@/components/charts/BayesChart").then((m) => ({ default: m.BayesChart })));
-
-import { useMooWorker } from '@/hooks/workers/useMooWorker';
-
-const MooChart = lazy(() => import("@/components/charts/MooChart").then((m) => ({ default: m.MooChart })));
+const DesignWorkbench = lazy(() => import("./DesignWorkbench"));
 
 import { useMahalanobisWorker } from '@/hooks/workers/useMahalanobisWorker';
 
@@ -205,17 +197,6 @@ export const DataVisualizer: React.FC<DataVisualizerProps> = React.memo(
     const [spcLSL, setSpcLSL] = useState<number | "">("");
     const { isCalculating: isCalculatingSpc, spcResult, error: spcError, calculateSpc } = useSpcWorker();
 
-    // Bayes configuration
-    const [bayesFeatures, setBayesFeatures] = useState<string[]>([]);
-    const [bayesTarget, setBayesTarget] = useState<string>("");
-    const [bayesMaximize, setBayesMaximize] = useState<boolean>(true);
-    const { isCalculating: isCalculatingBayes, bayesResult, error: bayesError, runBayesOpt } = useBayesWorker();
-
-    // Moo configuration
-    const [mooFeatures, setMooFeatures] = useState<string[]>([]);
-    const [mooTargets, setMooTargets] = useState<{name: string, maximize: boolean}[]>([]);
-    const { isCalculating: isCalculatingMoo, mooResult, error: mooError, runMooOpt } = useMooWorker();
-
     // Mahalanobis configuration
     const [mahalanobisFeatures, setMahalanobisFeatures] = useState<string[]>([]);
     const [mahalanobisAlpha, setMahalanobisAlpha] = useState<number>(0.05);
@@ -291,9 +272,8 @@ export const DataVisualizer: React.FC<DataVisualizerProps> = React.memo(
       if (!baseData || baseData.length === 0) return [];
       const props = new Set<string>();
 
-      // Limit scan depth: Scanning 50,000 products just to fish out property names is wasteful.
-      // Usually, the first 100 products cover the entire statistical schema.
-      const scanLimit = Math.min(baseData.length, 250);
+      // Sparse measurements can start in any imported batch. Admit each key once.
+      const scanLimit = baseData.length;
       for (let i = 0; i < scanLimit; i++) {
         const properties = baseData[i].properties;
         for (const key in properties) {
@@ -1621,241 +1601,6 @@ export const DataVisualizer: React.FC<DataVisualizerProps> = React.memo(
                 </div>
             )}
 
-            {/* --- Bayes Settings --- */}
-            {activeChart === "bayes" && (
-                <div className="px-4 pb-4 animate-in slide-in-from-left-2 fade-in duration-300">
-                    <div className="border-t border-slate-100 dark:border-slate-800 pt-4 mb-3">
-                        <div className="flex items-center gap-2 font-black text-sm text-slate-800 dark:text-white uppercase tracking-widest mb-3">
-                            <BrainCircuit size={16} className="text-pink-500" />
-                            Bayesian Optimization
-                        </div>
-                        <div className="space-y-3">
-                            <div>
-                                <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">
-                                    {language === "en" ? "Independent Design Variables (X Features)" : "设计自变量 (X Features)"}
-                                </label>
-                                <div className="max-h-40 overflow-y-auto custom-scrollbar border border-slate-200 dark:border-slate-700 rounded p-2 bg-slate-50 dark:bg-slate-800/50 space-y-1">
-                                    {numericProperties.map(key => (
-                                        <label key={key} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                                            <input 
-                                                type="checkbox"
-                                                checked={bayesFeatures.includes(key)}
-                                                onChange={(e) => {
-                                                    if(e.target.checked) setBayesFeatures(prev => [...prev, key]);
-                                                    else setBayesFeatures(prev => prev.filter(k => k !== key));
-                                                }}
-                                                className="rounded border-slate-300 text-pink-500 focus:ring-pink-500"
-                                            />
-                                            <span className="truncate flex-1">{key}</span>
-                                        </label>
-                                    ))}
-                                </div>
-                                <div className="text-[9px] text-slate-400 mt-1">
-                                    {language === "en" ? "Control recipe ingredients or process parameters for the model to generate the next candidate solutions." : "控制模型生成下阶段候选解的配方成分或工艺参数。"}
-                                </div>
-                            </div>
-
-                            <div>
-                                <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">
-                                    {language === "en" ? "Optimization Target (y Target)" : "优化目标 (y Target)"}
-                                </label>
-                                <select 
-                                    value={bayesTarget}
-                                    onChange={e => setBayesTarget(e.target.value)}
-                                    className="w-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded px-2 py-1.5 text-xs outline-none"
-                                >
-                                    <option value="" disabled>{language === "en" ? "Select target to optimize..." : "选择期望优化的特征..."}</option>
-                                    {numericProperties.map(k => (
-                                        <option key={k} value={k}>{k}</option>
-                                    ))}
-                                </select>
-                            </div>
-                            
-                            <div className="flex items-center justify-between border border-slate-200 dark:border-slate-700 rounded p-2 bg-slate-50 dark:bg-slate-800/50">
-                                <span className="text-[10px] uppercase font-bold text-slate-500">{language === "en" ? "Direction" : "优化方向"}</span>
-                                <div className="flex gap-2 text-xs font-bold">
-                                    <motion.button 
-                                        whileHover={{ scale: 1.05 }}
-                                        whileTap={{ scale: 0.95 }}
-                                        onClick={() => setBayesMaximize(true)}
-                                        className={`px-3 py-1 rounded ${bayesMaximize ? 'bg-pink-100 text-pink-700 dark:bg-pink-900/50 dark:text-pink-400' : 'text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
-                                    >{language === "en" ? "Maximize" : "最大化"}</motion.button>
-                                    <motion.button 
-                                        whileHover={{ scale: 1.05 }}
-                                        whileTap={{ scale: 0.95 }}
-                                        onClick={() => setBayesMaximize(false)}
-                                        className={`px-3 py-1 rounded ${!bayesMaximize ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-400' : 'text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'}`}
-                                    >{language === "en" ? "Minimize" : "最小化"}</motion.button>
-                                </div>
-                            </div>
-                            
-                            <motion.button
-                                whileHover={{ scale: 1.02 }}
-                                whileTap={{ scale: 0.98 }}
-                                onClick={() => {
-                                    if(bayesFeatures.length === 0) return alert(language === "en" ? "Please select at least one independent design variable (X)" : "请至少选择一个设计自变量(X)");
-                                    if(!bayesTarget) return alert(language === "en" ? "Please specify optimization target (y)" : "请指定优化目标(y)");
-                                    const dataRecord: Record<string, number>[] = [];
-                                    for (const p of filteredData) {
-                                        const r: Record<string, number> = {};
-                                        let validRow = true;
-                                        for (const f of bayesFeatures) {
-                                            const v = getVal(p, f);
-                                            if (isNaN(v)) { validRow = false; break; }
-                                            r[f] = v;
-                                        }
-                                        const ty = getVal(p, bayesTarget);
-                                        if (isNaN(ty)) validRow = false;
-                                        r[bayesTarget] = ty;
-                                        
-                                        if (validRow) dataRecord.push(r);
-                                    }
-
-                                    if (dataRecord.length < 3) return alert(language === "en" ? "Insufficient available data. At least 3 complete records with both features and targets non-null must be present. Currently: " + dataRecord.length : "可用数据量不足。用于高斯过程回归的历史完整记录（特征和目标均无空值）必须≥3条，当前为: " + dataRecord.length);
-                                    runBayesOpt(dataRecord, bayesFeatures, bayesTarget, bayesMaximize);
-                                }}
-                                disabled={isCalculatingBayes}
-                                className="w-full py-2 bg-pink-600 text-white rounded font-bold text-xs hover:bg-pink-700 transition-colors disabled:opacity-50 mt-2 block"
-                            >
-                                {isCalculatingBayes ? (language === "en" ? "GP modeling & searching..." : "构建高斯过程并搜索中...") : (language === "en" ? "Recommend Next Formulation" : "逆向推荐下一组材料配方")}
-                            </motion.button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* --- Moo Settings --- */}
-            {activeChart === "moo" && (
-                <div className="px-4 pb-4 animate-in slide-in-from-left-2 fade-in duration-300">
-                    <div className="border-t border-slate-100 dark:border-slate-800 pt-4 mb-3">
-                        <div className="flex items-center gap-2 font-black text-sm text-slate-800 dark:text-white uppercase tracking-widest mb-3">
-                            <GitMerge size={16} className="text-orange-500" />
-                            Multi-Objective Pareto
-                        </div>
-                        <div className="space-y-3">
-                            <div>
-                                <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">
-                                    {language === "en" ? "Design Variables (X Features)" : "设计自变量 (X Features)"}
-                                </label>
-                                <div className="max-h-32 overflow-y-auto custom-scrollbar border border-slate-200 dark:border-slate-700 rounded p-2 bg-slate-50 dark:bg-slate-800/50 space-y-1">
-                                    {numericProperties.map(key => (
-                                        <label key={key} className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-                                            <input 
-                                                type="checkbox"
-                                                checked={mooFeatures.includes(key)}
-                                                onChange={(e) => {
-                                                    if(e.target.checked) setMooFeatures(prev => [...prev, key]);
-                                                    else setMooFeatures(prev => prev.filter(k => k !== key));
-                                                }}
-                                                className="rounded border-slate-300 text-orange-500 focus:ring-orange-500"
-                                            />
-                                            <span className="truncate flex-1">{key}</span>
-                                        </label>
-                                    ))}
-                                </div>
-                            </div>
-
-                            <div>
-                                <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">
-                                    {language === "en" ? "Multi-Objective Optimization (Y Targets & Priorities)" : "多重优化目标 (Y Targets & Priorities)"}
-                                </label>
-                                <div className="space-y-2 max-h-32 overflow-y-auto custom-scrollbar border border-slate-200 dark:border-slate-700 rounded p-2 bg-slate-50 dark:bg-slate-800/50">
-                                    <div className="flex items-center gap-2 text-[10px] uppercase font-bold text-slate-400 px-1 border-b border-slate-200 dark:border-slate-700 pb-1">
-                                         <div className="flex-1">{language === "en" ? "Feature" : "特征名称"}</div>
-                                         <div className="w-20 text-center">{language === "en" ? "Direction" : "方向"}</div>
-                                         <div className="w-6"></div>
-                                    </div>
-                                    {mooTargets.map((t, idx) => (
-                                        <div key={idx} className="flex gap-2 items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded px-1 py-1">
-                                            <select 
-                                                 value={t.name}
-                                                 onChange={(e) => {
-                                                     const nw = [...mooTargets];
-                                                     nw[idx].name = e.target.value;
-                                                     setMooTargets(nw);
-                                                 }}
-                                                 className="flex-1 w-full text-xs bg-transparent outline-none truncate"
-                                            >
-                                                <option value="" disabled>{language === "en" ? "Select feature..." : "选择特征..."}</option>
-                                                {numericProperties.map(k => <option key={k} value={k}>{k}</option>)}
-                                            </select>
-                                            <motion.button 
-                                                whileHover={{ scale: 1.05 }}
-                                                whileTap={{ scale: 0.95 }}
-                                                onClick={() => {
-                                                    const nw = [...mooTargets];
-                                                    nw[idx].maximize = !nw[idx].maximize;
-                                                    setMooTargets(nw);
-                                                }}
-                                                className={`w-16 text-[10px] py-1 rounded font-bold ${t.maximize ? 'bg-pink-100 text-pink-700 dark:bg-pink-900/50 dark:text-pink-400' : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-400'}`}
-                                            >
-                                                {t.maximize ? (language === "en" ? "Maximize" : "最大化") : (language === "en" ? "Minimize" : "最小化")}
-                                            </motion.button>
-                                            <motion.button 
-                                                whileHover={{ scale: 1.1 }}
-                                                whileTap={{ scale: 0.9 }}
-                                                onClick={() => {
-                                                    setMooTargets(mooTargets.filter((_, i) => i !== idx));
-                                                }}
-                                                className="text-slate-400 hover:text-red-500 w-4 pl-1"
-                                            >×</motion.button>
-                                        </div>
-                                    ))}
-                                    {mooTargets.length < 2 && (
-                                         <motion.button 
-                                            whileHover={{ scale: 1.02 }}
-                                            whileTap={{ scale: 0.98 }}
-                                            onClick={() => setMooTargets([...mooTargets, { name: "", maximize: true }])}
-                                            className="w-full py-1 border border-dashed border-orange-300 dark:border-orange-800 text-orange-600 dark:text-orange-400 text-xs rounded hover:bg-orange-50 dark:hover:bg-orange-900/30"
-                                         >{language === "en" ? "+ Add Sub-Target" : "+ 添加子目标"}</motion.button>
-                                    )}
-                                    {mooTargets.length === 2 && (
-                                         <div className="text-[10px] text-slate-400 text-center py-1">
-                                             {language === "en" ? "Currently supports up to dual-objective Pareto visualization." : "目前最多支持双目标帕累托可视化展开。"}
-                                         </div>
-                                    )}
-                                </div>
-                            </div>
-                            
-                            <motion.button
-                                whileHover={{ scale: 1.02 }}
-                                whileTap={{ scale: 0.98 }}
-                                onClick={() => {
-                                    if(mooFeatures.length === 0) return alert(language === "en" ? "Please select at least one design variable (X)" : "请至少选择一个设计自变量(X)");
-                                    if(mooTargets.length < 2) return alert(language === "en" ? "MOO Pareto optimization requires at least 2 target criteria!" : "MOO 帕累托优化至少需要 2 个目标成分！");
-                                    for(const t of mooTargets) if(!t.name) return alert(language === "en" ? "Targets cannot be empty!" : "目标不能为空！");
-                                    
-                                    const dataRecord: Record<string, number>[] = [];
-                                    for (const p of filteredData) {
-                                        const r: Record<string, number> = {};
-                                        let validRow = true;
-                                        for (const f of mooFeatures) {
-                                            const v = getVal(p, f);
-                                            if (isNaN(v)) { validRow = false; break; }
-                                            r[f] = v;
-                                        }
-                                        for (const t of mooTargets) {
-                                            const tv = getVal(p, t.name);
-                                            if (isNaN(tv)) { validRow = false; break; }
-                                            r[t.name] = tv;
-                                        }
-                                        
-                                        if (validRow) dataRecord.push(r);
-                                    }
-
-                                    if (dataRecord.length < 3) return alert(language === "en" ? "Insufficient data. Complete historical records for Gaussian process regression must be >= 3. Currently: " + dataRecord.length : "可用数据量不足。用于高斯过程回归的历史完整记录（特征和目标均无空值）必须≥3条，当前为: " + dataRecord.length);
-                                    runMooOpt(dataRecord, mooFeatures, mooTargets);
-                                }}
-                                disabled={isCalculatingMoo}
-                                className="w-full py-2 bg-orange-600 text-white rounded font-bold text-xs hover:bg-orange-700 transition-colors disabled:opacity-50 mt-2 block"
-                            >
-                                {isCalculatingMoo ? (language === "en" ? "Constructing parallel GP models..." : "构建并行 GP 与寻找帕累托边界中...") : (language === "en" ? "Generate Pareto Frontier" : "生成多目标妥协前沿")}
-                            </motion.button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
             {/* --- Mahalanobis Settings --- */}
             {activeChart === "mahalanobis" && (
                 <div className="px-4 pb-4 animate-in slide-in-from-left-2 fade-in duration-300">
@@ -3020,102 +2765,9 @@ export const DataVisualizer: React.FC<DataVisualizerProps> = React.memo(
                        )}
                    </div>
                 </div>
-            ) : activeChart === "bayes" ? (
-                <div className="absolute inset-0 pt-4 pb-6 px-6 flex flex-col">
-                   <div className="mb-4">
-                      <h3 className="text-lg font-black text-slate-800 dark:text-white flex items-center gap-2"><BrainCircuit className="text-pink-500"/> {language === "en" ? "Bayesian Autonomous Inverse Design (Gaussian Process)" : "基于高斯过程的贝叶斯逆向设计 (Bayesian Optimization)"}</h3>
-                      <p className="text-sm text-slate-500">{language === "en" ? "Constructing Gaussian Process to infer posterior mean and variance, and querying Expected Improvement for optimal next exploration point." : "通过构建高斯过程回归推断后验均值与方差，利用期望提升 (Expected Improvement, EI) 策略进行下一个最优采样点的智能推荐。"}</p>
-                   </div>
-                   <div className="flex-1 overflow-hidden relative">
-                       {bayesError ? (
-                           <div className="absolute inset-0 flex items-center justify-center text-rose-600 font-bold text-sm bg-rose-50/50 rounded-2xl border border-rose-200 p-4 font-mono">
-                               {language === "en" ? "Modeling failed: " : "建模失败: "}{bayesError}
-                           </div>
-                       ) : isCalculatingBayes ? (
-                           <div className="absolute inset-0 flex flex-col items-center justify-center text-pink-600 gap-2 bg-white/50 dark:bg-slate-900/50 rounded-2xl backdrop-blur-sm z-10">
-                               <Loader2 className="animate-spin" size={32} />
-                               <span className="text-sm font-bold animate-pulse">{language === "en" ? "Running Gaussian-process fitting and expected-improvement search..." : "正在拟合高斯过程并搜索期望改进候选点……"}</span>
-                           </div>
-                       ) : !bayesResult ? (
-                           <div className="absolute inset-0 flex items-center justify-center text-slate-400 font-bold text-sm bg-slate-50/50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-700 text-center max-w-md mx-auto p-4">
-                               {language === "en" ? "Please select independent variables (X Features) and optimization target (y Target) on the left panel, then click 'Recommend Next Formulation'. This will establish a Gaussian Process and locate the optimal next sampling coordinates." : "请在左侧面板选择作为建模特征的独立变量 (自变量 X) 和期望优化的目标特征 (因变量 Y)，然后点击【逆向推荐下一组材料配方】。该算法将从历史数据中建立高斯过程代理模型并推荐全局最优搜索点。"}
-                           </div>
-                       ) : (
-                           <div className="w-full h-full flex gap-4">
-                               {/* Main Chart */}
-                               <div className="flex-1 rounded-xl shadow-inner bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 p-2 relative">
-                                    <BayesChart 
-                                        historical={bayesResult.historical}
-                                        suggestions={bayesResult.suggestions}
-                                        targetName={tProp(bayesResult.targetName)}
-                                        maximize={bayesResult.maximize}
-                                        theme={theme}
-                                    />
-                               </div>
-
-                               {/* Right Panel: Recommendations */}
-                               <div className="w-80 overflow-y-auto custom-scrollbar pr-2 flex flex-col gap-4">
-                                    <div className="bg-pink-50 dark:bg-pink-900/30 p-4 rounded-xl border border-pink-200 dark:border-pink-800">
-                                        <div className="flex items-center gap-2 mb-3">
-                                            <BrainCircuit size={18} className="text-pink-600 dark:text-pink-400" />
-                                            <h4 className="font-black text-sm uppercase text-pink-800 dark:text-pink-400">{language === "en" ? "Top EI Acquisition Recommendation" : "最优采集推荐点 (Top EI)"}</h4>
-                                        </div>
-                                        
-                                        <div className="bg-white/60 dark:bg-black/20 p-3 rounded-lg mb-4">
-                                            <div className="text-[10px] text-pink-500 uppercase font-bold mb-1">{language === "en" ? "Expected Optimum Metric " : "预期指标极值 "}{bayesResult.maximize ? '(Max)' : '(Min)'}</div>
-                                            <div className="font-black text-2xl font-mono text-slate-800 dark:text-white">
-                                                {bayesResult.suggestions[0].mean.toFixed(3)}
-                                                <span className="text-xs text-slate-400 ml-1">± {bayesResult.suggestions[0].std.toFixed(3)}</span>
-                                            </div>
-                                            <div className="text-[9px] text-pink-600/80 mt-1">{language === "en" ? "Expected improvement: " : "期望改进："}{bayesResult.suggestions[0].ei.toExponential(2)}</div>
-                                        </div>
-
-                                        <h4 className="text-[10px] font-bold uppercase tracking-wider text-pink-500 mb-2">{language === "en" ? "Inverse Formulation Parameters Guide:" : "配方/参数逆向指引:"}</h4>
-                                        <div className="space-y-1">
-                                            {Object.entries(bayesResult.suggestions[0].params).map(([k, v]) => (
-                                                <div key={k} className="flex justify-between items-center bg-white/40 dark:bg-black/10 px-2 py-1.5 rounded">
-                                                    <span className="text-[10px] text-pink-900 dark:text-pink-200 truncate pr-2" title={tProp(k)}>{tProp(k)}</span>
-                                                    <span className="font-mono font-bold text-xs text-slate-800 dark:text-white shrink-0">{Number(v).toFixed(3)}</span>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    </div>
-                               </div>
-                           </div>
-                       )}
-                   </div>
-                </div>
-            ) : activeChart === "moo" ? (
-                <div className="absolute inset-0 pt-4 pb-6 px-6 flex flex-col">
-                   <div className="mb-4">
-                      <h3 className="text-lg font-black text-slate-800 dark:text-white flex items-center gap-2"><GitMerge className="text-orange-500"/> {language === "en" ? "Pareto Frontier Exploration (Multi-Objective Pareto)" : "多目标帕累托前沿探索 (Multi-Objective Pareto)"}</h3>
-                      <p className="text-sm text-slate-500">{language === "en" ? "Constructs parallel independent GP surrogates for selected properties and resolves non-dominated Pareto Front using scalarized candidate ranking." : "为多个目标特征分别构建并行的高斯过程代理模型，并使用切比雪夫标量化及非支配排序等算法解算多目标帕累托前沿。"}</p>
-                   </div>
-                   <div className="flex-1 min-h-0 bg-white/50 dark:bg-slate-900/50 backdrop-blur-sm rounded-3xl border border-slate-200 dark:border-slate-800 p-4 pb-8 relative shadow-lg shadow-slate-200/50 dark:shadow-none">
-                       {mooError ? (
-                           <div className="absolute inset-0 flex items-center justify-center text-rose-600 font-bold text-sm bg-rose-50/50 rounded-2xl border border-rose-200 p-4 font-mono">
-                               {language === "en" ? "Execution failed: " : "执行失败: "}{mooError}
-                           </div>
-                       ) : isCalculatingMoo ? (
-                           <div className="absolute inset-0 flex flex-col items-center justify-center text-orange-600 gap-2 bg-white/50 dark:bg-slate-900/50 rounded-2xl backdrop-blur-sm z-10">
-                               <Loader2 className="animate-spin" size={32} />
-                               <span className="text-sm font-bold animate-pulse">{language === "en" ? "Running surrogate models and generating the non-dominated front..." : "正在运行代理模型并生成非支配前沿……"}</span>
-                           </div>
-                       ) : !mooResult ? (
-                           <div className="absolute inset-0 flex items-center justify-center text-slate-400 font-bold text-sm bg-slate-50/50 dark:bg-slate-800/50 rounded-2xl border border-slate-100 dark:border-slate-700 text-center max-w-md mx-auto p-4">
-                               {language === "en" ? "Ready. Please select independent variables and at least 2 optimization targets on the left panel. The Pareto frontier solver will automatically resolve trade-off options." : "准备就绪。请在左侧面板选择自变量与至少2个约束目标，将自动求解妥协议。"}
-                           </div>
-                       ) : (
-                           <MooChart
-                               evaluatedCandidates={mooResult.evaluatedCandidates}
-                               paretoFront={mooResult.paretoFront}
-                               historical={mooResult.historical}
-                               targets={mooResult.targets}
-                               theme={theme}
-                           />
-                       )}
-                   </div>
-                </div>
+            ) : activeChart === "bayes" || activeChart === "moo" ? (
+                <DesignWorkbench key={activeChart} mode={activeChart} data={filteredData} theme={theme}
+                    propertyNames={numericProperties} formulas={formulas} getVal={getVal} />
             ) : activeChart === "mahalanobis" ? (
                 <div className="absolute inset-0 pt-4 pb-6 px-6 flex flex-col">
                    <div className="mb-4">

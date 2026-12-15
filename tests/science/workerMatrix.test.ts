@@ -25,7 +25,7 @@ const messages:Record<string,unknown>={
   kmeans:{type:'COMPUTE_KMEANS',payload:{data:products.map((p,i)=>({id:p.id,values:{a:i+1,b:(i+1)**2}})),keys:['a','b'],maxK:3}},
   mahalanobis:{type:'CALCULATE_MAHALANOBIS',payload:{data:products.map((p,i)=>({_id:p.id,name:p.gradeName,a:i+1,b:(i+1)**2+(i%2)})),features:['a','b'],alpha:0.05}},
   monteCarlo:{type:'RUN_SIMULATION',payload:{targetFormulaId:'f',formulas:[formula],product:products[1],variances:{A:5,B:5},iterations:100}},
-  moo:{type:'RUN_MOO',payload:{data:[{x:1,y:2,z:5},{x:2,y:1,z:6},{x:3,y:4,z:9},{x:4,y:3,z:10},{x:5,y:5,z:12}],features:['x','y'],targets:[{name:'z',maximize:true},{name:'y',maximize:false}],iterations:12}},
+  moo:{type:'RUN_MOO',payload:{data:[{x:1,y:2,z:5},{x:2,y:1,z:6},{x:3,y:4,z:9},{x:4,y:3,z:10},{x:5,y:5,z:12}],features:['x'],targets:[{name:'z',maximize:true},{name:'y',maximize:false}],iterations:12}},
   pareto:{type:'COMPUTE_PARETO',payload:{data:products.map((p,i)=>({id:p.id,values:{a:i+1,b:7-i}})),objectives:[{key:'a',minimize:true},{key:'b',minimize:true}]}},
   prony:{type:'RUN_PRONY',payload:{data:[{omega:0.1,storage:100,loss:20},{omega:1,storage:150,loss:35},{omega:10,storage:220,loss:50},{omega:100,storage:300,loss:45}],numTerms:2}},
   rsm:{type:'CALCULATE_RSM',payload:{data:[-1,0,1].flatMap(x1=>[-1,0,1].map(x2=>({x1,x2,y:10+2*x1-3*x2+x1*x1+0.5*x2*x2+x1*x2})))}},

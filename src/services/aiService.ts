@@ -1,3 +1,5 @@
+import { measurement } from '@/lib/designCohort';
+import { resolveCorePropertyKey } from '@/lib/quantityRecord';
 import type { Product, PropertyValue } from '@/types/index';
 import { logger } from '@/lib/logger';
 import {
@@ -11,7 +13,7 @@ const PERSISTENT_STORAGE_KEY = 'resindb-ai-api-config';
 const LEGACY_SESSION_KEY_STORAGE_KEY = 'resindb-ai-api-session-key';
 const REQUEST_TIMEOUT_MS = 60_000;
 const MAX_CONTEXT_PRODUCTS = 20;
-const MAX_RESPONSE_CHARS = 100_000;
+const MAX_RESPONSE_BYTES = 100_000;
 const MAX_QUERY_CHARS = 4_000;
 
 export interface AiApiConfig {
@@ -25,6 +27,7 @@ export interface AiApiConfig {
 export interface AiInsightOptions {
   query?: string;
   isDeepThinking?: boolean;
+  signal?: AbortSignal;
   imagePart?: { inlineData: { data: string; mimeType: string } };
 }
 
@@ -52,6 +55,7 @@ interface ProxyRequestOptions {
   query: string;
   data?: Record<string, unknown>;
   temperature?: number;
+  signal?: AbortSignal;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -127,27 +131,31 @@ function requireModel(): string {
   return model;
 }
 
-function safeProperties(product: Product): Array<Record<string, unknown>> {
-  return Object.entries(product.properties)
-    .filter(([name]) => !isIdentityBearingFieldName(name))
-    .flatMap(([name, property]) => {
-      const value = property?.value;
-      if (typeof value !== 'string' && !(typeof value === 'number' && Number.isFinite(value))) return [];
-      return [{
-        property: name.slice(0, 120),
-        value,
-        ...(property?.unit ? { unit: property.unit.slice(0, 40) } : {}),
-        ...(property?.standard ? { method: property.standard.slice(0, 120) } : {}),
-        ...(property?.temperature !== undefined ? { condition: String(property.temperature).slice(0, 80) } : {}),
-      }];
-    });
+// Only known numeric measurements from explicitly public records may leave the browser.
+// Use registry names and local context aliases, never raw user-authored labels or notes.
+function safeProperties(product: Product, contexts = new Map<string, number>()): Array<Record<string, unknown>> {
+  if (product.governance?.confidentiality !== 'PUBLIC') return [];
+  return Object.keys(product.properties).flatMap(name => {
+    const property = resolveCorePropertyKey(name);
+    if (!property) return [];
+    const item = measurement(product, name);
+    if (!item) return [];
+    const { value, unit, ...conditions } = item;
+    const context = JSON.stringify([property, conditions]);
+    if (!contexts.has(context)) contexts.set(context, contexts.size + 1);
+    return [{ property, value, unit, conditionGroup: contexts.get(context) }];
+  });
 }
 
-function summarizeProducts(products: Product[], limit = MAX_CONTEXT_PRODUCTS): Array<Record<string, unknown>> {
-  return products.slice(0, limit).map((product, index) => ({
-    recordAlias: `record-${index + 1}`,
-    properties: safeProperties(product),
-  }));
+export function summarizeProducts(products: Product[], limit = MAX_CONTEXT_PRODUCTS): Array<Record<string, unknown>> {
+  const records: Array<Record<string, unknown>> = [];
+  const contexts = new Map<string, number>();
+  for (const product of products) {
+    if (records.length >= limit) break;
+    const properties = safeProperties(product, contexts);
+    if (properties.length) records.push({ recordAlias: 'record-' + (records.length + 1), sourceType: product.governance?.sourceType, properties });
+  }
+  return records;
 }
 
 function normalizeFreeText(value: string, label: string): string {
@@ -214,12 +222,29 @@ function extractResponseText(payload: unknown): string {
   return isRecord(message) && typeof message.content === 'string' ? message.content : '';
 }
 
-async function requestProxy(options: ProxyRequestOptions): Promise<string> {
+export class AiProxyError extends Error {
+  constructor(readonly reason: 'route' | 'access' | 'model' | 'busy' | 'network' | 'timeout' | 'response', message: string) {
+    super(message);
+  }
+}
+
+function proxyFailure(status: number): AiProxyError {
+  const message = `AI proxy request failed (${status}).`;
+  if (status === 404 || status === 405) return new AiProxyError('route', message);
+  if (status === 401 || status === 403) return new AiProxyError('access', message);
+  if (status === 400 || status === 422) return new AiProxyError('model', message);
+  if (status === 429) return new AiProxyError('busy', message);
+  if (status === 408 || status === 504) return new AiProxyError('timeout', message);
+  return new AiProxyError('network', message);
+}
+
+async function requestProxy(options: ProxyRequestOptions, model = requireModel()): Promise<string> {
+  const timeoutMs = options.purpose === 'connectivity' ? 15_000 : REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await governedAiFetch({
-      model: requireModel(),
+      model,
       purpose: options.purpose,
       payload: {
         task: options.purpose,
@@ -228,15 +253,35 @@ async function requestProxy(options: ProxyRequestOptions): Promise<string> {
         temperature: options.temperature ?? 0.3,
         ...(options.data ? { data: options.data } : {}),
       },
-      signal: controller.signal,
+      signal: options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal,
     });
     const announced = Number(response.headers.get('content-length'));
-    if (Number.isFinite(announced) && announced > MAX_RESPONSE_CHARS) {
-      throw new Error('AI proxy response is too large to process safely.');
+    if (Number.isFinite(announced) && announced > MAX_RESPONSE_BYTES) {
+      throw new AiProxyError('response', 'AI proxy response is too large to process safely.');
     }
-    const raw = await response.text();
-    if (raw.length > MAX_RESPONSE_CHARS) throw new Error('AI proxy response is too large to process safely.');
-    if (!response.ok) throw new Error(`AI proxy request failed (${response.status}).`);
+    if (!response.ok) throw proxyFailure(response.status);
+    if (response.headers.get('content-type')?.toLowerCase().includes('text/html')) throw new AiProxyError('route', 'AI proxy returned a web page. Check the server route /api/ai/proxy.');
+    const reader = response.body?.getReader();
+    if (!reader) throw new AiProxyError('response', 'AI proxy returned an empty response.');
+    const decoder = new TextDecoder();
+    let raw = '';
+    let size = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_RESPONSE_BYTES) {
+          await reader.cancel();
+          throw new AiProxyError('response', 'AI proxy response is too large to process safely.');
+        }
+        raw += decoder.decode(value, { stream: true });
+      }
+      raw += decoder.decode();
+    } finally {
+      reader.releaseLock();
+    }
+    if (!raw.trim()) throw new AiProxyError('response', 'AI proxy returned an empty response.');
     let payload: unknown;
     try {
       payload = JSON.parse(raw);
@@ -244,11 +289,12 @@ async function requestProxy(options: ProxyRequestOptions): Promise<string> {
       return raw;
     }
     const text = extractResponseText(payload);
-    if (!text) throw new Error('AI proxy returned no readable text content.');
+    if (!text) throw new AiProxyError('response', 'AI proxy returned no readable text content.');
     return text;
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-      throw new Error(`AI proxy request timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds.`, { cause: error });
+    if (options.signal?.aborted) throw error;
+    if (controller.signal.aborted) {
+      throw new AiProxyError('timeout', `AI proxy request timed out after ${timeoutMs / 1000} seconds.`);
     }
     throw error;
   } finally {
@@ -258,8 +304,13 @@ async function requestProxy(options: ProxyRequestOptions): Promise<string> {
 
 const MATERIALS_INSTRUCTIONS = `Analyze only the supplied de-identified material-property data. Separate observations, calculations, and hypotheses. Never claim certification, external-tool execution, manufacturer facts, or official specifications. State missing evidence explicitly.`;
 
-export async function testAiConnection(): Promise<string> {
-  return requestProxy({ purpose: 'connectivity', instructions: 'Return exactly OK.', query: 'Connectivity check.', temperature: 0 });
+/** Probe the draft alias without changing the preference used by other requests. */
+export async function testAiConnection(model?: string, signal?: AbortSignal): Promise<string> {
+  const reply = await requestProxy({
+    purpose: 'connectivity', instructions: 'Return exactly OK.', query: 'Connectivity check.', temperature: 0, signal,
+  }, model);
+  if (reply.trim() !== 'OK') throw new AiProxyError('response', 'AI proxy did not confirm connectivity with OK.');
+  return 'OK';
 }
 
 export async function getAiInsights(products: Product[], options: AiInsightOptions | string): Promise<string> {
@@ -267,7 +318,8 @@ export async function getAiInsights(products: Product[], options: AiInsightOptio
   if (input.imagePart) throw new Error('Browser image egress is disabled; use a governed server-side upload workflow.');
   return requestProxy({
     purpose: 'material-summary',
-    instructions: MATERIALS_INSTRUCTIONS,
+    signal: input.signal,
+    instructions: MATERIALS_INSTRUCTIONS + ' Cite record aliases for numeric claims. Keep distinct condition groups and source types separate. If no records are supplied, answer only the general question. Use the language of the question.',
     query: input.query || 'Summarize the supplied de-identified property records.',
     temperature: input.isDeepThinking ? 0.25 : 0.35,
     data: { records: summarizeProducts(products, 10) },
@@ -275,7 +327,10 @@ export async function getAiInsights(products: Product[], options: AiInsightOptio
 }
 
 export async function getSmartRecommendations(currentProduct: Product, allProducts: Product[]): Promise<RecommendationResponse> {
-  const candidates = allProducts.filter((product) => product.id !== currentProduct.id).slice(0, MAX_CONTEXT_PRODUCTS);
+  const contexts = new Map<string, number>();
+  const targetProperties = safeProperties(currentProduct, contexts);
+  if (!targetProperties.length) return { recommendations: [] };
+  const candidates = allProducts.filter(product => product.id !== currentProduct.id && safeProperties(product, contexts).length).slice(0, MAX_CONTEXT_PRODUCTS);
   if (candidates.length === 0) return { recommendations: [] };
   const aliases = new Map(candidates.map((product, index) => [`candidate-${index + 1}`, product.id]));
   try {
@@ -285,10 +340,10 @@ export async function getSmartRecommendations(currentProduct: Product, allProduc
       query: 'Select at most three technically relevant alternatives.',
       temperature: 0.2,
       data: {
-        target: summarizeProducts([currentProduct], 1)[0],
+        target: { recordAlias: 'record-1', properties: targetProperties },
         candidates: candidates.map((product, index) => ({
           candidateAlias: `candidate-${index + 1}`,
-          properties: safeProperties(product),
+          properties: safeProperties(product, contexts),
         })),
       },
     });
@@ -346,10 +401,14 @@ export const aiService = {
     throw new Error('Identity-bearing grade/manufacturer property generation is disabled in browser egress.');
   },
 
-  analyzeProduct: async (product: Product): Promise<string> => requestProxy({
+  analyzeProduct: async (product: Product): Promise<string> => {
+    const [record] = summarizeProducts([product], 1);
+    if (!record) throw new Error('No public measurements available for server analysis.');
+    return requestProxy({
     purpose: 'record-analysis',
     instructions: MATERIALS_INSTRUCTIONS,
     query: 'Analyze this de-identified resin property record and identify missing validation data.',
-    data: { record: summarizeProducts([product], 1)[0] },
-  }),
+    data: { record },
+    });
+  },
 };

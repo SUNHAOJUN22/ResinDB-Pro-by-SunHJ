@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import type { EChartsOption } from '@/lib/echarts';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { designChartHeading } from './designChartHeading';
 import { ScientificEChart } from './ScientificEChart';
 import { SCIENTIFIC_PALETTE, escapeScientificHtml, formatScientificNumber } from './scientificFigurePolicy';
 
@@ -8,11 +9,12 @@ interface BayesChartProps {
   historical: { index: number; y: number; y_pred: number; y_std: number }[];
   suggestions: { params: Record<string, number>; mean: number; std: number; ei: number }[];
   targetName: string;
+  acquisition?: 'predicted-mean' | 'expected-improvement';
   maximize: boolean;
   theme: 'light' | 'dark';
 }
 
-export const BayesChart: React.FC<BayesChartProps> = React.memo(({ historical, suggestions, targetName, maximize, theme }) => {
+export const BayesChart: React.FC<BayesChartProps> = React.memo(({ historical, suggestions, acquisition, targetName, maximize, theme }) => {
   const { t, language } = useLanguage();
   const option = useMemo<EChartsOption | null>(() => {
     const best = suggestions[0];
@@ -21,25 +23,20 @@ export const BayesChart: React.FC<BayesChartProps> = React.memo(({ historical, s
     const lower = historical.map((entry) => entry.y_pred - 2 * entry.y_std);
     const upperWidth = historical.map((entry, index) => 4 * entry.y_std || Math.max(0, entry.y_pred + 2 * entry.y_std - lower[index]));
     return {
-      title: {
-        text: t('bayesChartTitle'),
-        subtext: language === 'en'
-          ? `Historical observations and Gaussian-process model uncertainty; objective: ${maximize ? 'maximize' : 'minimize'} ${targetName}.`
-          : `历史观测与高斯过程模型不确定性；目标：${maximize ? '最大化' : '最小化'} ${targetName}。`,
-        left: 'center',
-        top: 6,
-        textStyle: { fontSize: 14, fontWeight: 650 },
-        subtextStyle: { fontSize: 10 },
-      },
-      legend: { bottom: 4 },
-      grid: { top: 76, bottom: 70, left: 70, right: 36, containLabel: true },
+      ...designChartHeading(theme, t('bayesChartTitle'), language === 'en'
+        ? `Historical inputs and model uncertainty · ${maximize ? 'maximize' : 'minimize'} ${targetName}`
+        : `历史输入与模型不确定性 · ${maximize ? '最大化' : '最小化'} ${targetName}`,
+        language === 'zh' ? '高斯过程预测' : 'GP predictions',
+        language === 'zh' ? '历史输入与候选点' : 'History and first candidate'),
+      legend: { type: 'scroll', bottom: 4, data: ['bayesChartGroundTruth', 'bayesChartMean', 'bayesChartConfidenceInterval', 'bayesChartNextBest'].map(key => t(key)) },
+      grid: { top: 76, bottom: 70, left: 46, right: 14, containLabel: true },
       tooltip: {
         trigger: 'axis',
         formatter: (params: unknown) => {
           const entries = Array.isArray(params) ? params as Array<{ dataIndex: number; seriesId?: string }> : [];
           const dataIndex = entries[0]?.dataIndex ?? -1;
           if (entries.some(entry => entry.seriesId === 'bayes-candidate')) {
-            return `${t('bayesChartTooltipBest')}<br/>${t('bayesChartTooltipMean')}: ${formatScientificNumber(best.mean)}<br/>${t('bayesChartTooltipStd')}: ${formatScientificNumber(best.std)}<br/>EI: ${formatScientificNumber(best.ei)}`;
+            return `${t('bayesChartTooltipBest')}<br/>${t('bayesChartTooltipMean')}: ${formatScientificNumber(best.mean)}<br/>${t('bayesChartTooltipStd')}: ${formatScientificNumber(best.std)}${acquisition === 'predicted-mean' ? '' : '<br/>EI: ' + formatScientificNumber(best.ei)}`;
           }
           const row = historical[dataIndex];
           return row
@@ -56,7 +53,7 @@ export const BayesChart: React.FC<BayesChartProps> = React.memo(({ historical, s
         axisLabel: { show: false },
         axisTick: { show: false },
       },
-      yAxis: { type: 'value', name: targetName, nameLocation: 'middle', nameGap: 50, scale: true },
+      yAxis: { type: 'value', name: targetName, nameLocation: 'middle', nameGap: 40, scale: true },
       series: [
         {
           id: 'bayes-observed',
@@ -109,7 +106,7 @@ export const BayesChart: React.FC<BayesChartProps> = React.memo(({ historical, s
         },
       ],
     };
-  }, [historical, language, maximize, suggestions, t, targetName]);
+  }, [acquisition, historical, language, maximize, suggestions, t, targetName, theme]);
 
-  return <ScientificEChart option={option} theme={theme} ariaLabel={language === 'zh' ? '高斯过程逆向设计模型' : 'Gaussian-process inverse-design model'} description={language === 'zh' ? '历史观测、高斯过程均值、模型不确定性带和期望改进候选点分别显示。' : 'Historical observations, Gaussian-process mean, model uncertainty band, and the expected-improvement candidate are separate layers.'} exportName="gaussian-process-inverse-design" dataCount={historical.length * 4 + 1} empty={!option} />;
+  return <ScientificEChart option={option} theme={theme} ariaLabel={language === 'zh' ? '高斯过程逆向设计模型' : 'Gaussian-process inverse-design model'} description={language === 'zh' ? '历史观测、高斯过程均值、模型不确定性带和候选点分别显示。' : 'Historical observations, Gaussian-process mean, model uncertainty band, and the first candidate are separate layers.'} exportName="gaussian-process-inverse-design" dataCount={historical.length * 4 + 1} empty={!option} />;
 });

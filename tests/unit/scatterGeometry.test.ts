@@ -4,10 +4,37 @@ import { QuadTree, scatterFraction } from '@/lib/math/scatterGeometry';
 describe('bounded finite scatter geometry', () => {
   it('inserts and queries 120000 coincident points without recursive stack exhaustion', () => {
     const tree = new QuadTree<number>({ x: 0, y: 0, w: 800, h: 600 });
-    for (let i = 0; i < 120000; i++) expect(tree.insert({ x: 400, y: 300, data: i })).toBe(true);
+    let accepted = 0;
+    for (let i = 0; i < 120000; i++) {
+      if (tree.insert({ x: 400, y: 300, data: i }) === true) accepted++;
+    }
+    expect(accepted).toBe(120000);
     const found = tree.query({ x: 399, y: 299, w: 2, h: 2 });
     expect(found).toHaveLength(120000);
     expect(new Set(found.map((p) => p.data)).size).toBe(120000);
+  });
+
+  it('keeps coincident points and their neighbors searchable after splitting', () => {
+    const tree = new QuadTree<number>({ x: 0, y: 0, w: 800, h: 600 }, 2);
+    for (let i = 0; i < 4096; i++) tree.insert({ x: 400, y: 300, data: i });
+    tree.insert({ x: 401, y: 300, data: 4096 });
+    tree.insert({ x: 400, y: 301, data: 4097 });
+    tree.insert({ x: 400, y: 300, data: 4098 });
+    const center = tree.query({ x: 400, y: 300, w: 0, h: 0 });
+    expect(center).toHaveLength(4097);
+    expect(center.at(-1)?.data).toBe(4098);
+    expect(tree.query({ x: 401, y: 300, w: 0, h: 0 }).map((p) => p.data)).toEqual([4096]);
+    expect(tree.query({ x: 400, y: 301, w: 0, h: 0 }).map((p) => p.data)).toEqual([4097]);
+    expect(tree.query({ x: 400, y: 300, w: 1, h: 1 })).toHaveLength(4099);
+  });
+
+  it('filters a formerly coincident bucket when a terminal leaf receives a distinct point', () => {
+    const tree = new QuadTree<number>({ x: 0, y: 0, w: 0, h: 10 }, 1);
+    tree.insert({ x: 0, y: 2, data: 1 });
+    tree.insert({ x: 0, y: 2, data: 2 });
+    tree.insert({ x: 0, y: 8, data: 3 });
+    expect(tree.query({ x: 0, y: 8, w: 0, h: 0 }).map((p) => p.data)).toEqual([3]);
+    expect(tree.query({ x: 0, y: 2, w: 0, h: 0 }).map((p) => p.data)).toEqual([1, 2]);
   });
 
   it('matches brute-force inclusive rectangle queries including split boundaries', () => {

@@ -15,6 +15,8 @@ export interface ScatterRectangle {
 interface Node<T> {
   boundary: ScatterRectangle;
   points: ScatterPoint<T>[];
+  // Classified once on overflow. A mixed bucket never becomes uniform again.
+  coincident?: boolean;
   children?: [Node<T>, Node<T>, Node<T>, Node<T>];
 }
 
@@ -46,7 +48,7 @@ export function scatterFraction(value: number, minimum: number, maximum: number)
   return Math.min(1, Math.max(0, fraction));
 }
 
-/** Stores each point exactly once; a crowded terminal leaf may exceed capacity. */
+/** Stores each point once. Coincident buckets and terminal leaves may exceed capacity. */
 export class QuadTree<T> {
   private readonly root: Node<T>;
   private static readonly MAX_DEPTH = 32;
@@ -63,12 +65,25 @@ export class QuadTree<T> {
       || !contains(this.root.boundary, point)) return false;
     let node = this.root;
     for (let depth = 0; ; depth++) {
+      if (node.points.length < this.capacity) {
+        node.points.push(point);
+        return true;
+      }
+      // Splitting cannot separate identical coordinates. Keep their bucket
+      // here, even after a different coordinate creates children below it.
+      const first = node.points[0];
+      node.coincident ??= node.points.every((p) => p.x === first.x && p.y === first.y);
+      if (node.coincident && point.x === first.x && point.y === first.y) {
+        node.points.push(point);
+        return true;
+      }
       const { x, y, w, h } = node.boundary;
       const midX = x + w / 2;
       const midY = y + h / 2;
       const terminal = depth >= QuadTree.MAX_DEPTH
         || midX === x || midX === x + w || midY === y || midY === y + h;
-      if (terminal || (!node.children && node.points.length < this.capacity)) {
+      if (terminal) {
+        node.coincident = false;
         node.points.push(point);
         return true;
       }
@@ -95,8 +110,15 @@ export class QuadTree<T> {
       const b = node.boundary;
       if (range.x > b.x + b.w || range.x + range.w < b.x
         || range.y > b.y + b.h || range.y + range.h < b.y) continue;
-      for (const point of node.points) {
-        if (contains(range, point)) found.push(point);
+      if (node.coincident) {
+        if (contains(range, node.points[0])) {
+          // Large buckets can exceed the argument limit of push(...points).
+          for (const point of node.points) found.push(point);
+        }
+      } else {
+        for (const point of node.points) {
+          if (contains(range, point)) found.push(point);
+        }
       }
       if (node.children) stack.push(...node.children);
     }

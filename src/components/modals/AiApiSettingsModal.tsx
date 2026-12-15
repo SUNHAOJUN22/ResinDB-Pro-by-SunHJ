@@ -1,13 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import { CheckCircle2, Loader2, PlugZap, Save, ShieldCheck, Trash2, X } from 'lucide-react';
-import {
-  type AiApiConfig,
-  clearAiConfig,
-  getAiConfig,
-  saveAiConfig,
-  testAiConnection,
-} from '@/services/aiService';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, Loader2, PlugZap, Save, ShieldCheck, Trash2, X } from 'lucide-react';
+import { useLanguage } from '@/contexts/LanguageContext';
+import { GOVERNED_AI_PROXY_PATH } from '@/services/aiGovernance';
+import { AiProxyError, clearAiConfig, getAiConfig, saveAiConfig, testAiConnection } from '@/services/aiService';
 
 interface AiApiSettingsModalProps {
   open: boolean;
@@ -15,114 +10,159 @@ interface AiApiSettingsModalProps {
   onSaved?: () => void;
 }
 
-const EMPTY_CONFIG: AiApiConfig = { endpoint: '/api/ai/proxy', apiKey: '', model: '' };
+const messages = {
+  testing: ['正在测试连接，最多等待 15 秒。', 'Testing the connection. This can take up to 15 seconds.'],
+  connected: ['连接成功。点击“保存”即可使用该模型。', 'Connection confirmed. Select Save to use this model.'],
+  cancelled: ['已取消测试，设置未更改。', 'Test cancelled. Your settings are unchanged.'],
+  saved: ['已在此浏览器保存模型。', 'Model saved in this browser.'],
+  cleared: ['已清除浏览器偏好。如有服务器默认模型，将恢复默认值。', 'Browser preference cleared. The default model applies if configured.'],
+  storage: ['浏览器阻止了本地存储。请允许此网站保存数据后重试。', 'Allow this site to store data in your browser and try again.'],
+  route: ['未找到 AI 代理。请联系管理员部署 /api/ai/proxy，或使用本地优化。', 'Ask the administrator to enable /api/ai/proxy, or use local optimization.'],
+  access: ['服务器拒绝访问。请检查登录状态和模型使用权限。', 'Access denied. Check your sign-in and permission to use this model.'],
+  model: ['服务器拒绝了请求。请与管理员核对模型标识。', 'The server rejected the request. Check the model alias with your administrator.'],
+  busy: ['请求过于频繁，请稍后重试。', 'Too many requests. Wait a moment and retry.'],
+  network: ['无法连接 AI 代理。请检查网络和服务器状态后重试。', 'Cannot reach the AI proxy. Check your network and server, then retry.'],
+  timeout: ['连接超时。请重试或确认代理服务是否可用。', 'The connection timed out. Retry or check that the proxy is running.'],
+  response: ['代理未按预期返回 OK。请检查代理的测试响应。', 'The proxy did not return the expected OK. Check the connectivity response.'],
+} as const;
+
+type Status = keyof typeof messages;
 
 export const AiApiSettingsModal: React.FC<AiApiSettingsModalProps> = ({ open, onClose, onSaved }) => {
-  const [config, setConfig] = useState<AiApiConfig>(EMPTY_CONFIG);
-  const [status, setStatus] = useState<string | null>(null);
-  const [isTesting, setIsTesting] = useState(false);
+  const { language } = useLanguage();
+  const zh = language === 'zh';
+  const [model, setModel] = useState('');
+  const [status, setStatus] = useState<Status | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const testing = status === 'testing';
+  const success = status === 'connected' || status === 'saved' || status === 'cleared';
+  const failed = status && !success && !testing && status !== 'cancelled';
 
   useEffect(() => {
-    if (open) {
-      setConfig(getAiConfig());
-      setStatus(null);
-    }
+    if (!open) return;
+    const trigger = document.activeElement;
+    setModel(getAiConfig().model);
+    setStatus(null);
+    input.current?.focus();
+    return () => {
+      pending.current?.abort();
+      pending.current = null;
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus();
+    };
   }, [open]);
 
-  const handleSave = () => {
-    if (!config.model.trim()) {
-      setStatus('Select a server-approved model identifier.');
+  if (!open) return null;
+
+  const persist = (clear: boolean) => {
+    try {
+      if (clear) clearAiConfig();
+      else saveAiConfig({ endpoint: GOVERNED_AI_PROXY_PATH, apiKey: '', model: model.trim() });
+    } catch {
+      setStatus('storage');
       return;
     }
-    try {
-      saveAiConfig({ ...config, endpoint: '/api/ai/proxy', apiKey: '' });
-      setStatus('Model preference saved. Endpoint and credentials remain server-controlled.');
-      onSaved?.();
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Unable to save configuration.');
-    }
-  };
-
-  const handleClear = () => {
-    try {
-      clearAiConfig();
-      setConfig(EMPTY_CONFIG);
-      setStatus('Browser model preference cleared.');
-      onSaved?.();
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Unable to clear configuration.');
-    }
+    setModel(getAiConfig().model);
+    setStatus(clear ? 'cleared' : 'saved');
+    onSaved?.();
   };
 
   const handleTest = async () => {
-    setIsTesting(true);
-    setStatus(null);
+    if (pending.current) {
+      pending.current.abort();
+      pending.current = null;
+      setStatus('cancelled');
+      return;
+    }
+    const controller = new AbortController();
+    pending.current = controller;
+    setStatus('testing');
     try {
-      saveAiConfig({ ...config, endpoint: '/api/ai/proxy', apiKey: '' });
-      const result = await testAiConnection();
-      setStatus(`Governed proxy responded: ${result.trim().slice(0, 80) || 'OK'}`);
-      onSaved?.();
+      await testAiConnection(model.trim(), controller.signal);
+      if (!controller.signal.aborted) setStatus('connected');
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : 'Connection test failed.');
+      if (!controller.signal.aborted) setStatus(error instanceof AiProxyError ? error.reason : 'network');
     } finally {
-      setIsTesting(false);
+      if (pending.current === controller) pending.current = null;
+    }
+  };
+
+  const handleKey = (event: React.KeyboardEvent<HTMLElement>) => {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      onClose();
+    }
+    if (event.key !== 'Tab') return;
+    const controls = event.currentTarget.querySelectorAll<HTMLElement>('button:enabled, input:enabled');
+    const first = controls[0];
+    const last = controls[controls.length - 1];
+    if (document.activeElement === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
     }
   };
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm"
-          initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
-          onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}
-        >
-          <motion.section
-            role="dialog" aria-modal="true" aria-labelledby="ai-api-settings-title"
-            initial={{ opacity: 0, y: 18, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.98 }}
-            className="w-full max-w-xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
-          >
-            <header className="flex items-center justify-between border-b border-slate-200 px-6 py-5 dark:border-slate-800">
-              <div className="flex items-center gap-3">
-                <div className="rounded-2xl bg-primary-500/10 p-2.5 text-primary-500"><PlugZap size={20} /></div>
-                <div>
-                  <h2 id="ai-api-settings-title" className="font-black text-slate-900 dark:text-white">Governed AI Proxy</h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Same-origin endpoint · server-side credentials · bounded requests</p>
-                </div>
-              </div>
-              <button type="button" onClick={onClose} aria-label="Close AI settings" className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 dark:hover:bg-slate-800"><X size={18} /></button>
-            </header>
+    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-sm"
+      onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="ai-api-settings-title" onKeyDown={handleKey}
+        className="max-h-[94dvh] w-full max-w-xl overflow-y-auto rounded-3xl border border-slate-200 bg-white text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-slate-900 dark:text-white">
+        <header className="flex items-center justify-between gap-2 border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+          <h2 id="ai-api-settings-title" className="flex items-center gap-3 font-bold">
+            <PlugZap size={20} className="text-blue-600 dark:text-blue-300" />
+            {zh ? '服务器模型设置' : 'Server model settings'}
+          </h2>
+          <button type="button" onClick={onClose} aria-label={zh ? '关闭 AI 设置' : 'Close AI settings'}
+            className="rounded-xl p-2 text-slate-500 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"><X size={18} /></button>
+        </header>
 
-            <div className="space-y-5 p-6">
-              <div className="flex gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
-                <ShieldCheck className="mt-0.5 shrink-0" size={18} />
-                <p className="text-xs leading-relaxed">The browser cannot configure external endpoints or store API keys. Requests use <code>/api/ai/proxy</code>; identity-bearing material fields are denied before transmission.</p>
-              </div>
-
-              <label className="block space-y-2">
-                <span className="text-xs font-black uppercase tracking-wider text-slate-500">Server-approved model identifier</span>
-                <input
-                  value={config.model}
-                  onChange={(event) => { setConfig((current) => ({ ...current, model: event.target.value })); setStatus(null); }}
-                  placeholder="Model alias configured by the server operator" autoComplete="off"
-                  className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none transition focus:border-primary-500 focus:ring-4 focus:ring-primary-500/10 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                />
-              </label>
-
-              {status && <div className="flex items-start gap-2 rounded-2xl bg-slate-100 px-4 py-3 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200"><CheckCircle2 className="mt-0.5 shrink-0 text-emerald-500" size={16} /><span className="break-all">{status}</span></div>}
+        <div className="space-y-4 p-5">
+          <div className="flex gap-3 rounded-2xl bg-blue-50 p-4 text-blue-950 dark:bg-blue-950/40 dark:text-blue-200">
+            <ShieldCheck className="mt-0.5 shrink-0" size={18} />
+            <p className="text-sm leading-relaxed">
+              {zh ? '管理员需在同源代理上配置模型和密钥。请勿输入 API 密钥。' : 'Your administrator configures models and credentials on the same-origin proxy. Never enter an API key here.'}
+              <code className="mt-1 block text-xs">{GOVERNED_AI_PROXY_PATH}</code>
+            </p>
+          </div>
+          <label className="block space-y-2">
+            <span className="text-sm font-semibold">{zh ? '服务器批准的模型标识' : 'Server-approved model identifier'}</span>
+            <input ref={input} value={model} readOnly={testing} autoComplete="off" spellCheck={false} aria-describedby="ai-test-help"
+              onChange={event => { setModel(event.target.value); setStatus(null); }}
+              placeholder={zh ? '输入管理员提供的模型别名' : 'Enter the alias from your administrator'}
+              className="w-full rounded-xl border border-slate-300 bg-transparent px-3 py-2 text-sm focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 dark:border-slate-600" />
+          </label>
+          <p id="ai-test-help" className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+            {zh ? '测试只发送模型标识和固定的连接检查请求，不发送材料记录，也不会保存设置。' :
+              'Testing sends a fixed connectivity check for this alias. It sends no material records and leaves saved settings unchanged.'}
+          </p>
+          {status && (
+            <div role={failed ? 'alert' : 'status'} className={'flex items-start gap-2 rounded-xl p-3 text-sm ' + (
+              failed ? 'bg-rose-50 text-rose-800 dark:bg-rose-950/40 dark:text-rose-200' :
+              success ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200' :
+              'bg-slate-100 dark:bg-slate-800'
+            )}>
+              {failed ? <AlertCircle className="shrink-0" size={17} /> : success ? <CheckCircle2 className="shrink-0" size={17} /> : null}
+              {messages[status][zh ? 0 : 1]}
             </div>
+          )}
+        </div>
 
-            <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50 px-6 py-4 dark:border-slate-800 dark:bg-slate-950/50">
-              <button type="button" onClick={handleClear} className="inline-flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-black text-rose-600 transition hover:bg-rose-50 dark:text-rose-400"><Trash2 size={15} />Clear</button>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={handleTest} disabled={isTesting || !config.model.trim()} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-black text-slate-700 transition disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">{isTesting ? <Loader2 className="animate-spin" size={15} /> : <PlugZap size={15} />}Test</button>
-                <button type="button" onClick={handleSave} className="inline-flex items-center gap-2 rounded-xl bg-primary-600 px-4 py-2.5 text-xs font-black text-white shadow-lg shadow-primary-500/20 transition hover:bg-primary-500"><Save size={15} />Save</button>
-              </div>
-            </footer>
-          </motion.section>
-        </motion.div>
-      )}
-    </AnimatePresence>
+        <footer className="flex flex-wrap items-center gap-2 border-t border-slate-200 px-5 py-4 text-sm font-semibold dark:border-slate-800">
+          <button type="button" onClick={() => persist(true)} disabled={testing}
+            className="mr-auto inline-flex items-center gap-2 rounded-xl px-2 py-2 text-rose-700 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-950">
+            <Trash2 size={15} />{zh ? '清除偏好' : 'Clear preference'}
+          </button>
+          <button type="button" onClick={handleTest} disabled={!model.trim()}
+            className="inline-flex items-center gap-2 rounded-xl border border-slate-300 px-3 py-2 disabled:opacity-50 dark:border-slate-600">
+            {testing ? <Loader2 className="animate-spin" size={15} /> : <PlugZap size={15} />}
+            {testing ? (zh ? '取消测试' : 'Cancel test') : (zh ? '测试连接' : 'Test connection')}
+          </button>
+          <button type="button" onClick={() => persist(false)} disabled={testing || !model.trim()}
+            className="inline-flex items-center gap-2 rounded-xl bg-blue-700 px-4 py-2 text-white hover:bg-blue-600 disabled:opacity-50">
+            <Save size={15} />{zh ? '保存' : 'Save'}
+          </button>
+        </footer>
+      </section>
+    </div>
   );
 };

@@ -138,3 +138,20 @@ describe('continuous model surfaces and their tooltips', () => {
     }
   });
 });
+
+
+describe('local design charts in a narrow drawer', () => {
+  it.each(['bayes', 'moo'])('keeps the %s title legible on resize', (key) => {
+    const fixture = cases.find((entry) => entry.key === key)!;
+    const figure = captureFigure(fixture.element, 'en');
+    const chart = echarts.init(null, undefined, { renderer: 'svg', ssr: true, width: 290, height: 384 });
+    try {
+      chart.setOption({ ...figure.option, animation: false } as EChartsOption);
+      expect(chart.renderToSVGString()).toContain(key === 'bayes' ? 'GP predictions' : 'Predicted Pareto front');
+      chart.resize({ width: 900, height: 384 });
+      expect(chart.renderToSVGString()).toContain(fixture.en);
+    } finally {
+      chart.dispose();
+    }
+  });
+});

@@ -1,3 +1,4 @@
+import { prepareDesignSpace, finitePrediction, type SearchBounds, type ModelCheck } from '@/compute/designSpace';
 import {
   createGaussianProcessPrediction,
   createGaussianProcessScratch,
@@ -14,7 +15,7 @@ import {
 } from '@/compute/random';
 import { createWorkerProgressMessage } from '@/compute/workerProtocol';
 
-const BAYES_MODEL_VERSION = 'bayesian-optimization-rbf-ei-2.1.0';
+const BAYES_MODEL_VERSION = 'bayesian-optimization-rbf-ei-3.0.0';
 const MAX_CANDIDATES = 20_000;
 const TOP_SUGGESTIONS = 5;
 const INVERSE_SQRT_TWO_PI = 1 / Math.sqrt(2 * Math.PI);
@@ -26,6 +27,8 @@ export interface BayesMessage {
     features: string[];
     target: string;
     maximize: boolean;
+    bounds?: SearchBounds;
+    total?: number;
     iterations?: number;
     seed?: RandomSeed;
   };
@@ -58,6 +61,9 @@ export interface BayesResponse {
     convergence: { index: number; currentBest: number }[];
     targetName: string;
     maximize: boolean;
+    checks: ModelCheck[];
+    acquisition: 'expected-improvement' | 'predicted-mean';
+    feasibleBest: number | null;
     reproducibility: BayesReproducibility;
     performance: BayesPerformance;
   };
@@ -93,20 +99,6 @@ function validateCandidateCount(value: number): number {
   return value;
 }
 
-function retainTopSuggestion(
-  suggestions: { params: Record<string, number>; mean: number; std: number; ei: number }[],
-  candidate: { params: Record<string, number>; mean: number; std: number; ei: number },
-): void {
-  if (suggestions.length < TOP_SUGGESTIONS) {
-    suggestions.push(candidate);
-    suggestions.sort((left, right) => right.ei - left.ei);
-    return;
-  }
-  if (candidate.ei <= suggestions[suggestions.length - 1].ei) return;
-  suggestions[suggestions.length - 1] = candidate;
-  suggestions.sort((left, right) => right.ei - left.ei);
-}
-
 self.onmessage = (event: MessageEvent<BayesMessage>) => {
   try {
     const {
@@ -114,6 +106,7 @@ self.onmessage = (event: MessageEvent<BayesMessage>) => {
       features,
       target,
       maximize,
+      bounds, total,
       iterations: requestedIterations = 10_000,
       seed,
     } = event.data.payload;
@@ -121,41 +114,12 @@ self.onmessage = (event: MessageEvent<BayesMessage>) => {
     if (features.length === 0) throw new Error('No features selected for Bayesian optimization.');
     if (!target) throw new Error('No target selected.');
 
-    const inputs: number[][] = [];
-    const outputs: number[] = [];
-    for (const row of data ?? []) {
-      if (!row) continue;
-      const input = features.map((feature) => Number(row[feature]));
-      const output = Number(row[target]);
-      if (input.every(Number.isFinite) && Number.isFinite(output)) {
-        inputs.push(input);
-        outputs.push(output);
-      }
-    }
+    if (typeof maximize !== 'boolean') throw new Error('Choose an optimization direction.');
+    const design = prepareDesignSpace(data, features, [target], bounds, total);
+    const { inputs, normalizedInputs, outputs: [outputs] } = design;
+    const { mean: outputMean, standardDeviation: outputStd, normalized: normalizedOutputs } = design.responses[0];
     const sampleCount = outputs.length;
-    if (sampleCount < 3) {
-      throw new Error('At least 3 valid data points with numeric features and target are required to build the Gaussian process.');
-    }
-
     const dimensions = features.length;
-    const minima = new Array<number>(dimensions).fill(Infinity);
-    const maxima = new Array<number>(dimensions).fill(-Infinity);
-    for (const row of inputs) {
-      for (let dimension = 0; dimension < dimensions; dimension++) {
-        minima[dimension] = Math.min(minima[dimension], row[dimension]);
-        maxima[dimension] = Math.max(maxima[dimension], row[dimension]);
-      }
-    }
-    const normalizedInputs = inputs.map((row) => row.map((value, dimension) => {
-      const range = maxima[dimension] - minima[dimension];
-      return range === 0 ? 0 : (value - minima[dimension]) / range;
-    }));
-
-    const outputMean = outputs.reduce((sum, value) => sum + value, 0) / sampleCount;
-    let outputStd = Math.sqrt(outputs.reduce((sum, value) => sum + (value - outputMean) ** 2, 0) / sampleCount);
-    if (!(outputStd > 0)) outputStd = 1;
-    const normalizedOutputs = outputs.map((value) => (value - outputMean) / outputStd);
-
     const lengthScale = Math.sqrt(dimensions) * 0.5;
     const factorization = factorizeGaussianProcessRbf(normalizedInputs, {
       lengthScale,
@@ -170,14 +134,14 @@ self.onmessage = (event: MessageEvent<BayesMessage>) => {
     const prediction = createGaussianProcessPrediction();
     const point = new Float64Array(dimensions);
 
-    let bestNormalized = normalizedOutputs[0];
-    for (let index = 1; index < normalizedOutputs.length; index++) {
-      bestNormalized = maximize
-        ? Math.max(bestNormalized, normalizedOutputs[index])
-        : Math.min(bestNormalized, normalizedOutputs[index]);
+    let bestIndex = -1;
+    for (let i = 0; i < sampleCount; i++) {
+      if (design.feasible[i] && (bestIndex < 0 || (maximize ? outputs[i] > outputs[bestIndex] : outputs[i] < outputs[bestIndex]))) bestIndex = i;
     }
+    const bestNormalized = bestIndex < 0 ? 0 : normalizedOutputs[bestIndex];
 
-    const actualSeed = seed ?? deriveRandomSeed('bayesian-optimization-rbf-ei-v2', {
+    const actualSeed = seed ?? deriveRandomSeed('bayesian-optimization-rbf-ei-v3', {
+      ranges: design.ranges, total,
       data: inputs,
       outputs,
       features,
@@ -187,11 +151,14 @@ self.onmessage = (event: MessageEvent<BayesMessage>) => {
     });
     const random = createSeededRandom(actualSeed);
     const suggestions: { params: Record<string, number>; mean: number; std: number; ei: number }[] = [];
+    type Suggestion = typeof suggestions[number];
+    const better = (a: Suggestion, b: Suggestion) => a.ei > b.ei
+      || (a.ei === b.ei && (maximize ? a.mean > b.mean : a.mean < b.mean));
     const progressInterval = Math.max(1, Math.floor(iterations / 20));
     self.postMessage(createWorkerProgressMessage({ ratio: 0, phase: 'candidate-evaluation' }));
 
     for (let iteration = 0; iteration < iterations; iteration++) {
-      for (let dimension = 0; dimension < dimensions; dimension++) point[dimension] = random.next();
+      const params = design.sample(random.next, point);
       predictGaussianProcessRbfInto(
         factorization,
         alpha,
@@ -208,20 +175,22 @@ self.onmessage = (event: MessageEvent<BayesMessage>) => {
         delta * normalCdf(z) + prediction.standardDeviation * normalPdf(z),
       );
 
-      if (suggestions.length < TOP_SUGGESTIONS || expectedImprovement > suggestions[suggestions.length - 1].ei) {
-        const params: Record<string, number> = {};
-        for (let dimension = 0; dimension < dimensions; dimension++) {
-          const range = maxima[dimension] - minima[dimension];
-          params[features[dimension]] = range === 0
-            ? minima[dimension]
-            : point[dimension] * range + minima[dimension];
+      const candidate = {
+        params,
+        mean: finitePrediction(prediction.mean * outputStd + outputMean),
+        std: finitePrediction(prediction.standardDeviation * outputStd),
+        ei: bestIndex < 0 ? 0 : finitePrediction(expectedImprovement * outputStd),
+      };
+      if (suggestions.length < TOP_SUGGESTIONS || better(candidate, suggestions[suggestions.length - 1])) {
+        // Keep the best member of a local group and apply the objective direction to EI ties.
+        const close = suggestions.filter(peer => features.every((key, d) =>
+          Math.abs(peer.params[key] - params[key]) / (design.ranges[d].max - design.ranges[d].min) < 0.03));
+        if (close.every(peer => better(candidate, peer))) {
+          for (const peer of close) suggestions.splice(suggestions.indexOf(peer), 1);
+          suggestions.push(candidate);
+          suggestions.sort((a, b) => better(a, b) ? -1 : better(b, a) ? 1 : 0);
+          if (suggestions.length > TOP_SUGGESTIONS) suggestions.pop();
         }
-        retainTopSuggestion(suggestions, {
-          params,
-          mean: prediction.mean * outputStd + outputMean,
-          std: prediction.standardDeviation * outputStd,
-          ei: expectedImprovement,
-        });
       }
 
       const completed = iteration + 1;
@@ -250,8 +219,8 @@ self.onmessage = (event: MessageEvent<BayesMessage>) => {
       historical.push({
         index: sample + 1,
         y: outputs[sample],
-        y_pred: prediction.mean * outputStd + outputMean,
-        y_std: prediction.standardDeviation * outputStd,
+        y_pred: finitePrediction(prediction.mean * outputStd + outputMean),
+        y_std: finitePrediction(prediction.standardDeviation * outputStd),
       });
     }
     historical.sort((left, right) => left.y - right.y);
@@ -274,6 +243,9 @@ self.onmessage = (event: MessageEvent<BayesMessage>) => {
         convergence,
         targetName: target,
         maximize,
+        checks: design.checks,
+        acquisition: suggestions[0].ei > 0 ? 'expected-improvement' : 'predicted-mean',
+        feasibleBest: bestIndex < 0 ? null : outputs[bestIndex],
         reproducibility: {
           seed: random.seed,
           seedSource: seed === undefined ? 'derived' : 'user',

@@ -1,3 +1,4 @@
+import type { SearchBounds } from '@/compute/designSpace';
 import { useCallback } from 'react';
 import { useWorkerManager } from './useWorkerManager';
 import type { MooMessage, MooResponse, MooTarget } from '@/workers/mooWorker';
@@ -7,7 +8,7 @@ export function useMooWorker() {
     isCalculating,
     result: mooResult,
     setResult: setMooResult,
-    error,
+    cancel, progress, error,
     postMessage
   } = useWorkerManager<MooMessage, MooResponse['payload']>(
     useCallback(() => new Worker(new URL('../../workers/mooWorker.ts', import.meta.url), { type: 'module' }), []),
@@ -18,14 +19,18 @@ export function useMooWorker() {
     data: Record<string, number>[], 
     features: string[], 
     targets: MooTarget[], 
-    iterations: number = 10000
+    iterations: number = 10000,
+    bounds?: SearchBounds,
+    seed?: string,
+    total?: number
   ) => {
     setMooResult(null);
     postMessage({
       type: 'RUN_MOO',
-      payload: { data, features, targets, iterations }
+      payload: { data, features, targets, iterations, bounds, seed, total }
     });
   }, [postMessage, setMooResult]);
 
-  return { isCalculating, mooResult, error, runMooOpt };
+  const clear = useCallback(() => { cancel(); setMooResult(null); }, [cancel, setMooResult]);
+  return { clear, progress, isCalculating, mooResult, error, runMooOpt };
 }

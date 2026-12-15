@@ -414,8 +414,8 @@ const AppContent = memo(() => {
 
       <LayoutGroup>
         <div className="flex-1 flex flex-col min-w-0 h-full relative overflow-hidden bg-slate-50 dark:bg-slate-950">
-          <div className="flex shrink-0 items-center z-[80] relative bg-white dark:bg-slate-950 print:hidden">
-            <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap md:flex-nowrap shrink-0 items-center z-[80] relative bg-white dark:bg-slate-950 print:hidden">
+            <div className="min-w-0 w-full md:flex-1">
               <MemoizedTopBar
                 isExporting={isExporting}
                 savedViews={savedViews}
@@ -425,7 +425,7 @@ const AppContent = memo(() => {
                 lastSyncTime={lastSyncTime}
               />
             </div>
-            <div className="shrink-0 px-2">
+            <div className="shrink-0 ml-auto px-2 py-1 md:py-0">
               <PreferenceControls placement="inline" />
             </div>
           </div>
@@ -452,9 +452,11 @@ const AppContent = memo(() => {
                 damping: 32,
                 restDelta: 0.001,
               }}
-              className="shrink-0 border-r border-slate-200/50 dark:border-slate-800/50 bg-white/90 dark:bg-slate-900/90 backdrop-blur-3xl flex flex-col z-[60] relative h-full overflow-hidden will-change-[width,opacity] transform-gpu print:hidden"
+              id="resin-categories"
+              inert={!showSidebar || (activeView !== "dashboard" && activeView !== "analytics")}
+              className="shrink-0 border-r border-slate-200/50 dark:border-slate-800/50 bg-white/90 dark:bg-slate-900/90 backdrop-blur-3xl flex flex-col z-[60] absolute inset-y-0 left-0 md:relative h-full overflow-hidden will-change-[width,opacity] transform-gpu print:hidden"
             >
-              <div className="w-64 h-full">
+              <div className="w-56 lg:w-64 h-full pb-16 md:pb-0">
                 <MemoizedTreeSidebar
                   categories={CATEGORY_TREE}
                   selectedCategoryIds={selectedCategoryIds}
@@ -605,7 +607,6 @@ const AppContent = memo(() => {
           activeView={activeView}
           setActiveView={setActiveView}
           onOpenAdmin={() => openModal("admin")}
-          t={t}
         />
         <DeferredMount active={isModalOpen("import")}>
         <ImportModal

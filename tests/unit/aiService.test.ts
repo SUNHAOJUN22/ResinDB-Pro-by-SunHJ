@@ -13,6 +13,7 @@ import {
 function product(id: string): Product {
   return {
     id, gradeName: `PP-${id}`, manufacturerId: 'm-1', manufacturer: 'Maker',
+    governance: { confidentiality: 'PUBLIC', sourceType: 'DEMO', recordStatus: 'DEMO', provenanceRefs: [], license: 'Demo' },
     categoryIds: ['cat_pp'], properties: { Density: { value: 0.9, unit: 'g/cm³' } },
     createdAt: '2026-07-28', updatedAt: '2026-07-28',
   };
@@ -73,6 +74,35 @@ describe('AI service governed proxy boundary', () => {
     expect(body).not.toContain('PP-p-1');
     expect(body).not.toContain('Maker');
     expect(body).not.toContain('Authorization');
+  });
+
+  it('separates local-only data, canonicalizes numeric context and drops free text', async () => {
+    const local = product('local');
+    local.governance!.confidentiality = 'RESTRICTED';
+    local.properties.Density.value = 8;
+    const sample = product('public');
+    sample.properties = {
+      密度: { value: 950, unit: 'kg/m³', standard: 'LAB-IDENTIFIER' },
+      供应商: { value: 'internal name' },
+      备注: { value: 'secret notes' },
+      弯曲模量: { value: 5, unit: 'unknown' },
+    };
+    vi.mocked(fetch).mockResolvedValue(aiResponse('review'));
+    await getAiInsights([local, sample], 'Compare');
+    const options = vi.mocked(fetch).mock.calls[0][1]!;
+    expect(options.redirect).toBe('error');
+    const records = JSON.parse(String(options.body)).payload.data.records;
+    expect(records).toHaveLength(1);
+    expect(records[0].properties).toEqual([{ property: 'density', value: expect.closeTo(0.95), unit: 'g/cm³', conditionGroup: 1 }]);
+    expect(JSON.stringify(records)).not.toMatch(/LAB-IDENTIFIER|internal name|secret notes/);
+  });
+
+  it('rejects a missing gateway page, empty response and oversized streaming body', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('<html/>', { headers: { 'Content-Type': 'text/html' } }))
+      .mockResolvedValueOnce(new Response('  ')).mockResolvedValueOnce(new Response('密'.repeat(34000)));
+    await expect(testAiConnection()).rejects.toThrow(/web page/);
+    await expect(testAiConnection()).rejects.toThrow(/empty/);
+    await expect(testAiConnection()).rejects.toThrow(/too large/);
   });
 
   it('maps transient candidate aliases back to local IDs', async () => {

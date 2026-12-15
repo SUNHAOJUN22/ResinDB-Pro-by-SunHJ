@@ -1,24 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
-import {
-  Brain,
-  Eraser,
-  ImagePlus,
-  Loader2,
-  Send,
-  Settings,
-  ShieldCheck,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Brain, Loader2, Send, Settings, Sparkles, X } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Product, ProductUpdates } from '@/types/index';
+import type { Product, ProductUpdates } from '@/types';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useTheme } from '@/contexts/ThemeContext';
 import { AiApiSettingsModal } from '@/components/modals/AiApiSettingsModal';
-import { getAiInsights, isAiConfigured } from '@/services/aiService';
-import { generateId } from '@/lib/utils';
+import { getAiInsights, isAiConfigured, summarizeProducts } from '@/services/aiService';
+import { measurement } from '@/lib/designCohort';
 
+const DesignWorkbench = lazy(() => import('@/components/charts/DesignWorkbench'));
+const noFormulas: [] = [];
+const readMeasurement = (p: Product, key: string) => measurement(p, key)?.value ?? NaN;
 export interface AiCopilotProps {
   initialOpen?: boolean;
   data: Product[];
@@ -31,212 +24,102 @@ export interface AiCopilotProps {
   };
 }
 
-interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-}
-
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
-const ALLOWED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
-
-function createMessageId(): string {
-  return `msg-${generateId()}`;
-}
-
-async function readImage(file: File): Promise<{ data: string; mimeType: string }> {
-  if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
-    throw new Error('Only PNG, JPEG, and WebP images are supported.');
-  }
-  if (file.size > MAX_IMAGE_BYTES) {
-    throw new Error('Image size must not exceed 4 MB.');
-  }
-
-  const result = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Unable to read the selected image.'));
-    reader.readAsDataURL(file);
-  });
-  const commaIndex = result.indexOf(',');
-  if (commaIndex < 0) throw new Error('Invalid image data.');
-  return { data: result.slice(commaIndex + 1), mimeType: file.type };
-}
-
-export const AiCopilot: React.FC<AiCopilotProps> = React.memo(({ data, activeChart, initialOpen = false }) => {
+function ServerReview({ data }: { data: Product[] }) {
   const { language } = useLanguage();
   const zh = language === 'zh';
-  const [open, setOpen] = useState(initialOpen);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [configured, setConfigured] = useState(() => isAiConfigured());
+  const [settings, setSettings] = useState(false);
+  const [configured, setConfigured] = useState(isAiConfigured);
   const [query, setQuery] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [deepAnalysis, setDeepAnalysis] = useState(false);
-  const [image, setImage] = useState<{ name: string; data: string; mimeType: string } | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [deep, setDeep] = useState(false);
   const [loading, setLoading] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  const sampleCount = data.length;
-  const contextLabel = useMemo(
-    () => (activeChart ? `${activeChart}; ${sampleCount} records` : `${sampleCount} records`),
-    [activeChart, sampleCount],
-  );
-
+  const [error, setError] = useState('');
+  const [answer, setAnswer] = useState<{ question: string; text: string; data: Product[] }>();
+  const pending = useRef<AbortController | null>(null);
+  const records = useMemo(() => summarizeProducts(data, 10), [data]);
   useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [messages, loading]);
-
-  const submit = async () => {
-    const trimmed = query.trim();
-    if ((!trimmed && !image) || loading) return;
-    if (!configured) {
-      setError(zh ? '请先配置 AI API Endpoint 和模型标识。' : 'Configure the AI API endpoint and model first.');
-      setSettingsOpen(true);
-      return;
-    }
-
-    const userText = trimmed || (zh ? '分析所附图片。' : 'Analyze the attached image.');
-    setMessages((current) => [...current, { id: createMessageId(), role: 'user', content: userText }]);
-    setQuery('');
-    setError(null);
+    setLoading(false);
+    setAnswer(undefined);
+    setError('');
+    return () => { pending.current?.abort(); pending.current = null; };
+  }, [data]);
+  async function submit() {
+    const question = query.trim();
+    if (pending.current || !question) return;
+    if (!isAiConfigured()) { setSettings(true); return; }
+    const controller = new AbortController();
+    pending.current = controller;
+    setError('');
+    setAnswer(undefined);
     setLoading(true);
-
     try {
-      const answer = await getAiInsights(data, {
-        query: `${userText}\n\nApplication context: ${contextLabel}`,
-        isDeepThinking: deepAnalysis,
-        imagePart: image ? { inlineData: { data: image.data, mimeType: image.mimeType } } : undefined,
-      });
-      setMessages((current) => [...current, { id: createMessageId(), role: 'assistant', content: answer }]);
-      setImage(null);
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : 'AI request failed.');
+      const text = await getAiInsights(data, { query: question, isDeepThinking: deep, signal: controller.signal });
+      if (!controller.signal.aborted) setAnswer({ question, text, data });
+    } catch (e) {
+      if (!controller.signal.aborted) setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (pending.current === controller) { pending.current = null; setLoading(false); }
     }
-  };
+  }
+  const examples = zh ? ['比较同条件数据，列出支持判断的记录编号。', '建议下一轮验证实验，并指出缺失的测量。'] :
+    ['Compare like conditions and cite record aliases.', 'Suggest follow-up experiments and list missing measurements.'];
+  return <div className="space-y-4 overflow-y-auto p-5 text-sm">
+    <button type="button" onClick={() => setSettings(true)} className="flex items-center gap-2 font-semibold text-blue-600 dark:text-blue-300"><Settings size={16}/>{configured ? (zh ? '更换服务器模型' : 'Change server model') : (zh ? '设置服务器模型' : 'Select a server model')}</button>
+    <p>{zh ? '需部署同源代理。发送时仅附带下方公开测量，问题原文也会发送，请勿填写保密信息。' : 'Requires a same-origin proxy. The question and public measurements below will be sent. Omit confidential information.'}</p>
+    <details className="rounded-lg border p-3"><summary className="cursor-pointer">{zh ? '预览待发送记录' : 'Preview records'} · {records.length}/{data.length} · {zh ? '最多 10 条' : 'up to 10'}</summary>
+      <pre className="max-h-60 overflow-auto text-xs">{JSON.stringify(records, null, 2)}</pre>
+    </details>
+    {!records.length && <p className="text-amber-700 dark:text-amber-300">{zh ? '当前无可发送的公开测量。可提一般问题，或切换到本地优化分析数据。' : 'No eligible public measurements. Ask a general question or use local optimization.'}</p>}
+    <div className="flex flex-wrap gap-2">{examples.map(text => <button type="button" key={text} disabled={loading} onClick={() => setQuery(text)} className="rounded-xl bg-slate-100 p-2 text-left text-xs dark:bg-slate-800">{text}</button>)}</div>
+    <textarea aria-label={zh ? '问题' : 'Question'} value={query} disabled={loading} rows={4} maxLength={4000} onChange={e => setQuery(e.target.value)}
+      onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}
+      placeholder={zh ? '输入问题，Shift+Enter 换行' : 'Ask a question. Shift+Enter for a new line.'}
+      className="w-full rounded-xl border bg-transparent p-3" />
+    <div className="flex items-center justify-between">
+      <label><input type="checkbox" checked={deep} onChange={e => setDeep(e.target.checked)} /> {zh ? '降低采样温度' : 'Lower sampling temperature'}</label>
+      <button type="button" disabled={!loading && !query.trim()} onClick={() => { if (loading) pending.current?.abort(); else void submit(); }}
+        className="inline-flex items-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-white disabled:opacity-40"><Send size={14}/>{loading ? (zh ? '取消' : 'Cancel') : (zh ? '发送' : 'Send')}</button>
+    </div>
+    {error && <p role="alert" className="text-rose-600">{error}</p>}
+    {answer?.data === data && <article className="prose dark:prose-invert break-words">
+      <strong>{answer.question}</strong>
+      <Markdown remarkPlugins={[remarkGfm]} disallowedElements={['img', 'a']} unwrapDisallowed>{answer.text}</Markdown>
+      <button type="button" onClick={() => { setQuery(''); setAnswer(undefined); }}>{zh ? '清除问答' : 'Clear answer'}</button>
+    </article>}
+    <AiApiSettingsModal open={settings} onClose={() => setSettings(false)} onSaved={() => setConfigured(isAiConfigured())} />
+  </div>;
+}
 
-  const handleImageSelection = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    setError(null);
-    try {
-      const parsed = await readImage(file);
-      setImage({ name: file.name, ...parsed });
-    } catch (imageError) {
-      setImage(null);
-      setError(imageError instanceof Error ? imageError.message : 'Unable to attach image.');
-      event.target.value = '';
+export const AiCopilot = React.memo(function AiCopilot({ data, initialOpen = false }: AiCopilotProps) {
+  const { language } = useLanguage();
+  const { theme } = useTheme();
+  const zh = language === 'zh';
+  const [open, setOpen] = useState(initialOpen);
+  const [mode, setMode] = useState<'bayes' | 'moo' | 'server'>('bayes');
+  const names = useMemo(() => {
+    const properties = new Set<string>();
+    if (open) for (const product of data) for (const key of Object.keys(product.properties)) {
+      if (!properties.has(key) && measurement(product, key)) properties.add(key);
     }
-  };
-
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label={zh ? '打开 AI 助手' : 'Open AI assistant'}
-        className="fixed bottom-20 right-5 z-40 inline-flex h-12 items-center gap-2 rounded-2xl bg-slate-900 px-4 text-sm font-bold text-white shadow-xl transition hover:-translate-y-0.5 hover:bg-slate-800 dark:bg-white dark:text-slate-900 md:bottom-6"
-      >
-        <Sparkles size={17} />
-        <span className="hidden sm:inline">AI</span>
-      </button>
-
-      <AnimatePresence>
-        {open && (
-          <motion.aside
-            initial={{ opacity: 0, x: 24 }}
-            animate={{ opacity: 1, x: 0 }}
-            exit={{ opacity: 0, x: 24 }}
-            className="fixed inset-y-0 right-0 z-[100] flex w-full max-w-xl flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950"
-            aria-label={zh ? 'AI 材料分析助手' : 'AI materials assistant'}
-          >
-            <header className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-              <div className="flex items-center gap-3">
-                <div className="rounded-xl bg-indigo-500/10 p-2 text-indigo-600 dark:text-indigo-400"><Brain size={19} /></div>
-                <div>
-                  <h2 className="font-bold text-slate-900 dark:text-white">{zh ? 'AI 数据解读' : 'AI Data Review'}</h2>
-                  <p className="text-xs text-slate-500">{contextLabel}</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-1">
-                <button type="button" onClick={() => setSettingsOpen(true)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-900" aria-label="API settings"><Settings size={18} /></button>
-                <button type="button" onClick={() => setOpen(false)} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-900" aria-label="Close"><X size={18} /></button>
-              </div>
-            </header>
-
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3 text-xs dark:border-slate-800">
-              <span className={`inline-flex items-center gap-1.5 font-semibold ${configured ? 'text-emerald-600' : 'text-amber-600'}`}>
-                <ShieldCheck size={15} />
-                {configured ? (zh ? 'API 已配置' : 'API configured') : (zh ? 'API 未配置' : 'API not configured')}
-              </span>
-              <label className="inline-flex cursor-pointer items-center gap-2 text-slate-600 dark:text-slate-300">
-                <input type="checkbox" checked={deepAnalysis} onChange={(event) => setDeepAnalysis(event.target.checked)} />
-                {zh ? '低温度严谨分析' : 'Low-temperature analysis'}
-              </label>
-            </div>
-
-            <div ref={scrollRef} className="flex-1 space-y-4 overflow-y-auto p-5">
-              {messages.length === 0 && (
-                <div className="rounded-2xl border border-dashed border-slate-300 p-5 text-sm leading-6 text-slate-600 dark:border-slate-700 dark:text-slate-300">
-                  {zh
-                    ? '助手只会分析当前界面的有限数据和你提供的图片，不会伪造实验、执行外部仿真或自动修改数据库。'
-                    : 'The assistant analyzes only the limited records and images supplied by this interface. It does not fabricate experiments, run external simulations, or modify the database automatically.'}
-                </div>
-              )}
-              {messages.map((message) => (
-                <article key={message.id} className={`rounded-2xl px-4 py-3 text-sm leading-6 ${message.role === 'user' ? 'ml-10 bg-indigo-600 text-white' : 'mr-6 bg-slate-100 text-slate-800 dark:bg-slate-900 dark:text-slate-100'}`}>
-                  {message.role === 'assistant' ? <Markdown remarkPlugins={[remarkGfm]}>{message.content}</Markdown> : message.content}
-                </article>
-              ))}
-              {loading && <div className="inline-flex items-center gap-2 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-600 dark:bg-slate-900 dark:text-slate-300"><Loader2 className="animate-spin" size={16} />{zh ? '正在分析…' : 'Analyzing…'}</div>}
-              {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300">{error}</div>}
-            </div>
-
-            <footer className="border-t border-slate-200 p-4 dark:border-slate-800">
-              {image && (
-                <div className="mb-3 flex items-center justify-between rounded-xl bg-slate-100 px-3 py-2 text-xs text-slate-700 dark:bg-slate-900 dark:text-slate-200">
-                  <span className="truncate">{image.name}</span>
-                  <button type="button" onClick={() => setImage(null)} className="ml-3 text-rose-500"><X size={15} /></button>
-                </div>
-              )}
-              <div className="flex items-end gap-2">
-                <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={handleImageSelection} />
-                <button type="button" onClick={() => fileInputRef.current?.click()} className="rounded-xl border border-slate-200 p-3 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-900" aria-label="Attach image"><ImagePlus size={18} /></button>
-                <textarea
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' && !event.shiftKey) {
-                      event.preventDefault();
-                      void submit();
-                    }
-                  }}
-                  rows={2}
-                  maxLength={4000}
-                  placeholder={zh ? '询问当前数据；Enter 发送，Shift+Enter 换行' : 'Ask about current data; Enter to send'}
-                  className="min-h-[48px] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-                />
-                <button type="button" onClick={() => void submit()} disabled={loading || (!query.trim() && !image)} className="rounded-xl bg-indigo-600 p-3 text-white disabled:cursor-not-allowed disabled:opacity-40" aria-label="Send"><Send size={18} /></button>
-              </div>
-              {messages.length > 0 && (
-                <button type="button" onClick={() => { setMessages([]); setError(null); }} className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-rose-600"><Eraser size={14} />{zh ? '清空会话' : 'Clear conversation'}</button>
-              )}
-            </footer>
-          </motion.aside>
-        )}
-      </AnimatePresence>
-
-      <AiApiSettingsModal
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        onSaved={() => setConfigured(isAiConfigured())}
-      />
-    </>
-  );
+    return Array.from(properties).sort();
+  }, [open, data]);
+  return open ? (
+    <aside className="fixed inset-y-0 right-0 z-[100] flex w-full max-w-3xl flex-col border-l border-slate-200 bg-slate-50 text-slate-900 shadow-2xl dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100"
+      onKeyDown={e => { if (e.key === 'Escape') setOpen(false); }} aria-label={zh ? 'AI 材料分析助手' : 'AI materials assistant'}>
+      <header className="space-y-3 border-b border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+        <div className="flex items-center gap-3"><Brain size={20} className="text-blue-600"/><h2 className="font-bold">{zh ? 'AI 材料分析助手' : 'AI materials assistant'}</h2>
+          <span className="text-xs text-slate-500">{data.length} {zh ? '条记录' : 'records'}</span>
+          <button type="button" onClick={() => setOpen(false)} aria-label={zh ? '关闭助手' : 'Close assistant'} className="ml-auto p-2"><X size={18}/></button>
+        </div>
+        <div className="grid grid-cols-3 gap-1">{(['bayes', 'moo', 'server'] as const).map((key, i) => <button key={key} data-ai-mode={key} type="button" aria-pressed={mode === key}
+          className={'rounded-lg px-1 py-2 text-xs sm:px-3 sm:text-sm font-semibold ' + (mode === key ? 'bg-blue-700 text-white' : 'text-slate-600 dark:text-slate-300')} onClick={() => setMode(key)}>
+          {(zh ? ['本地单目标', '本地双目标', '服务器问答'] : ['Local · single', 'Local · two targets', 'Server Q&A'])[i]}</button>)}</div>
+      </header>
+      {mode === 'server' ? <ServerReview data={data} /> :
+        <div className="relative min-h-0 flex-1"><Suspense fallback={<Loader2 className="m-5 animate-spin" />}>
+          <DesignWorkbench key={mode} mode={mode} data={data} getVal={readMeasurement} theme={theme} propertyNames={names} formulas={noFormulas} />
+        </Suspense></div>}
+    </aside>
+  ) : <button type="button" onClick={() => setOpen(true)} aria-label={zh ? '打开 AI 助手' : 'Open AI assistant'}
+    className="fixed bottom-20 right-5 z-40 inline-flex h-12 items-center gap-2 rounded-2xl bg-slate-900 px-4 text-sm font-bold text-white shadow-xl dark:bg-white dark:text-slate-900 md:bottom-6">
+    <Sparkles size={17} />AI</button>;
 });
-
-AiCopilot.displayName = 'AiCopilot';

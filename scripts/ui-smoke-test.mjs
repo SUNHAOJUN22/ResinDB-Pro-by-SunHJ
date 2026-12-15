@@ -233,6 +233,12 @@ async function exerciseProductDrawerPointer(session) {
           await dispatchPointerClick(session, interaction.sidebarDismissal);
           await waitForCondition(session, `!document.querySelector(${JSON.stringify(sidebarBackdrop)})`, 'mobile sidebar close');
         }
+        const toggle = 'button[data-category-toggle]';
+        await dispatchPointerClick(session, await pointerTarget(session, toggle, 'open mobile categories'));
+        await waitForCondition(session, `document.querySelector('${toggle}')?.getAttribute('aria-expanded') === 'true'`, 'visible mobile categories');
+        await dispatchPointerClick(session, await pointerTarget(session, toggle, 'hide mobile categories'));
+        await waitForCondition(session, `!document.querySelector(${JSON.stringify(sidebarBackdrop)})`, 'mobile category overlay removed');
+        await pointerTarget(session, 'button[aria-label="打开 AI 助手"],button[aria-label="Open AI assistant"]', 'unobstructed mobile AI launcher');
         interaction.sidebarClosed = true;
       }
       interaction.opening = await pointerTarget(session, 'tbody tr[data-index] td:nth-child(2)', 'product row');
@@ -475,6 +481,25 @@ try {
 
   mkdirSync(artifactDir, { recursive: true });
   await capture(session, screenshotPaths.dashboard);
+
+  // Run both local workers on the isolated PP/SEBS example using visible controls.
+  await dispatchPointerClick(session, await pointerTarget(session, 'button[aria-label="打开 AI 助手"]', 'AI launcher'));
+  for (const mode of ['bayes', 'moo']) {
+    const panel = 'aside [data-design-mode="' + mode + '"]';
+    const example = panel + ' [data-example-switch]';
+    const rows = panel + ' [data-design-results] tbody tr';
+    await dispatchPointerClick(session, await pointerTarget(session, '[data-ai-mode="' + mode + '"]', mode + ' tab'));
+    await dispatchPointerClick(session, await pointerTarget(session, example, mode + ' example'));
+    await dispatchPointerClick(session, await pointerTarget(session, panel + ' [data-design-run]:enabled', mode + ' run'));
+    await waitForCondition(session, `document.querySelectorAll(${JSON.stringify(rows)}).length > 0`, mode + ' local candidates');
+    const closed = await evaluate(session, `Array.from(document.querySelectorAll(${JSON.stringify(rows)})).every(row =>
+      Math.abs(Number(row.cells[0].textContent) + Number(row.cells[1].textContent) - 100) < 0.002)`);
+    if (!closed) throw new Error(mode + ' example violates the 100 wt% total');
+    await dispatchPointerClick(session, await pointerTarget(session, example, mode + ' return to records'));
+    await waitForCondition(session, `!document.querySelector(${JSON.stringify(rows)})`, mode + ' clear stale results');
+  }
+  await dispatchPointerClick(session, await pointerTarget(session, 'button[aria-label="关闭助手"]', 'close AI panel'));
+  await waitForCondition(session, `!document.querySelector('[data-ai-mode]') && Number(document.querySelector('[data-testid="record-count"]')?.dataset.count) === 13`, 'unchanged dashboard after local designs');
 
   // Exercise public controls without reloading or altering component state.
   // Empty intermediate cohorts make every asserted transition wait for the

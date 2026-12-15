@@ -20,7 +20,7 @@ export const ANALYSIS_MODES = [
   { id: 'gpc', group: 'distribution', icon: Waves },
   { id: 'kde_topology', group: 'distribution', icon: Map },
   { id: 'weibull', group: 'distribution', icon: ShieldAlert },
-  { id: 'bayes', group: 'distribution', icon: BrainCircuit },
+  { id: 'bayes', group: 'response', icon: BrainCircuit },
   { id: 'rsm', group: 'response', icon: Calculator },
   { id: 'moo', group: 'response', icon: GitMerge },
   { id: 'sobol', group: 'response', icon: BarChart3 },

@@ -12,7 +12,7 @@ export function AiCopilotLauncher(props: AiCopilotProps) {
   const { language } = useLanguage();
   const label = language === 'zh' ? '打开 AI 助手' : 'Open AI assistant';
   if (!activated) return <button type="button" onClick={() => setActivated(true)} aria-label={label} className={buttonClass}>
-    <Sparkles size={17} aria-hidden="true" /><span className="hidden sm:inline">AI</span>
+    <Sparkles size={17} aria-hidden="true" /><span>AI</span>
   </button>;
   return <Suspense fallback={<button className={buttonClass} type="button" disabled aria-busy="true" aria-label={language === 'zh' ? '正在加载 AI 助手' : 'Loading AI assistant'}>
     <Loader2 size={17} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /><span>AI</span>

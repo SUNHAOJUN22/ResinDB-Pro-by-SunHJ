@@ -211,7 +211,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-2 ml-2 flex-nowrap justify-end shrink-0">
+            <div className="flex items-center gap-2 md:ml-2 flex-wrap md:flex-nowrap justify-end md:shrink-0">
               <SystemStatusIndicator
                 systemStatus={systemStatus}
                 lastSyncTime={lastSyncTime}

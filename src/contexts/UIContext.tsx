@@ -1,6 +1,7 @@
 import React, {
   createContext,
   useCallback,
+  useEffect,
   useContext,
   useMemo,
   useState,
@@ -31,7 +32,14 @@ const UIContext = createContext<UIContextType | undefined>(undefined);
 
 export const UIProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [activeView, setActiveView] = useState<AppView>('dashboard');
-  const [showSidebar, setShowSidebar] = useState(true);
+  const [showSidebar, setShowSidebar] = useState(() => typeof window === 'undefined' || window.innerWidth >= 768);
+  useEffect(() => {
+    const desktop = window.matchMedia?.('(min-width: 768px)');
+    if (!desktop?.addEventListener) return;
+    const onChange = (event: MediaQueryListEvent) => setShowSidebar(event.matches);
+    desktop.addEventListener('change', onChange);
+    return () => desktop.removeEventListener('change', onChange);
+  }, []);
   const [systemStatus, setSystemStatus] = useState<'online' | 'syncing' | 'error'>('online');
   const [showWelcome, setShowWelcome] = useState(() => {
     try {

@@ -26,7 +26,7 @@ An API credential was previously committed in `.env`. Removing the file from the
 
 ## Frontend AI API configuration
 
-Vite embeds every `VITE_*` variable into browser assets. A browser-delivered API key is therefore not a secret. `VITE_AI_API_KEY` and the in-app AI API Settings panel are intended only for restricted local-development credentials.
+The local optimizer uses on-device workers. The browser accepts only an approved model alias via the settings panel or `VITE_AI_MODEL`. Keep all credentials on the server. The same-origin `/api/ai/proxy` route rejects redirects in the client. Automatic measurement context includes only public records and registered numeric properties. The question itself is transmitted when the user chooses server Q&A. Keep proprietary information out of free text.
 
 Production deployments should use an authenticated server-side gateway with:
 

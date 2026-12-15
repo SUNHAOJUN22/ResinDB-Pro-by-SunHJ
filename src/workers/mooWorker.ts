@@ -1,3 +1,4 @@
+import { prepareDesignSpace, finitePrediction, type SearchBounds, type ModelCheck } from '@/compute/designSpace';
 import {
   createGaussianProcessPrediction,
   createGaussianProcessScratch,
@@ -14,7 +15,7 @@ import {
 } from '@/compute/random';
 import { createWorkerProgressMessage } from '@/compute/workerProtocol';
 
-const MOO_MODEL_VERSION = 'multiobjective-rbf-gp-2.1.0';
+const MOO_MODEL_VERSION = 'multiobjective-rbf-gp-3.0.0';
 const MAX_CANDIDATES = 50_000;
 const MAX_RETURNED_CANDIDATES = 1_000;
 
@@ -29,6 +30,8 @@ export interface MooMessage {
     data: Record<string, number>[];
     features: string[];
     targets: MooTarget[];
+    bounds?: SearchBounds;
+    total?: number;
     iterations?: number;
     seed?: RandomSeed;
     maxReturnedCandidates?: number;
@@ -68,6 +71,7 @@ export interface MooResponse {
     evaluatedCandidates: { params: Record<string, number>; means: Record<string, number> }[];
     historical: Record<string, number>[];
     targets: MooTarget[];
+    checks: ModelCheck[];
     reproducibility: MooReproducibility;
     performance: MooPerformance;
   };
@@ -159,6 +163,7 @@ self.onmessage = (event: MessageEvent<MooMessage>) => {
       data,
       features,
       targets,
+      bounds, total,
       iterations: requestedIterations = 10_000,
       seed,
       maxReturnedCandidates: requestedReturnedCandidates = MAX_RETURNED_CANDIDATES,
@@ -168,42 +173,18 @@ self.onmessage = (event: MessageEvent<MooMessage>) => {
     if (features.length === 0) throw new Error('No features selected.');
     if (targets.length < 2) throw new Error('At least 2 targets are required for multi-objective optimization.');
 
-    const validData = (data ?? []).filter((row) => (
-      row
-      && features.every((feature) => Number.isFinite(Number(row[feature])))
-      && targets.every((target) => Number.isFinite(Number(row[target.name])))
-    ));
-    if (validData.length < 3) throw new Error('At least 3 valid data points are required.');
-
+    if (targets.some(t => typeof t.maximize !== 'boolean')) throw new Error('Choose optimization directions.');
+    const design = prepareDesignSpace(data, features, targets.map(t => t.name), bounds, total);
+    const { rows: validData, inputs, normalizedInputs } = design;
     const sampleCount = validData.length;
     const dimensions = features.length;
-    const inputs = validData.map((row) => features.map((feature) => Number(row[feature])));
-    const minima = new Array<number>(dimensions).fill(Infinity);
-    const maxima = new Array<number>(dimensions).fill(-Infinity);
-    for (const row of inputs) {
-      for (let dimension = 0; dimension < dimensions; dimension++) {
-        minima[dimension] = Math.min(minima[dimension], row[dimension]);
-        maxima[dimension] = Math.max(maxima[dimension], row[dimension]);
-      }
-    }
-    const normalizedInputs = inputs.map((row) => row.map((value, dimension) => {
-      const range = maxima[dimension] - minima[dimension];
-      return range === 0 ? 0 : (value - minima[dimension]) / range;
-    }));
-
     const factorization = factorizeGaussianProcessRbf(normalizedInputs, {
       lengthScale: Math.sqrt(dimensions) * 0.5,
       noise: 1e-4,
     });
     const scratch = createGaussianProcessScratch(sampleCount);
-    const targetModels = targets.map((target) => {
-      const values = validData.map((row) => Number(row[target.name]));
-      const mean = values.reduce((sum, value) => sum + value, 0) / sampleCount;
-      let standardDeviation = Math.sqrt(
-        values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / sampleCount,
-      );
-      if (!(standardDeviation > 0)) standardDeviation = 1;
-      const normalized = values.map((value) => (value - mean) / standardDeviation);
+    const targetModels = targets.map((target, i) => {
+      const { mean, standardDeviation, normalized } = design.responses[i];
       return {
         target,
         mean,
@@ -216,11 +197,12 @@ self.onmessage = (event: MessageEvent<MooMessage>) => {
       };
     });
 
-    const actualSeed = seed ?? deriveRandomSeed('multiobjective-rbf-gp-v2', {
+    const actualSeed = seed ?? deriveRandomSeed('multiobjective-rbf-gp-v3', {
+      ranges: design.ranges, total,
+      outputs: design.outputs,
       inputs,
       targets,
       iterations,
-      maxReturnedCandidates,
     });
     const random = createSeededRandom(actualSeed);
     const reservoirRandom = createSeededRandom(deriveRandomSeed('moo-reservoir-v1', random.seed));
@@ -233,7 +215,7 @@ self.onmessage = (event: MessageEvent<MooMessage>) => {
     self.postMessage(createWorkerProgressMessage({ ratio: 0, phase: 'candidate-evaluation' }));
 
     for (let iteration = 0; iteration < iterations; iteration++) {
-      for (let dimension = 0; dimension < dimensions; dimension++) point[dimension] = random.next();
+      const params = design.sample(random.next, point);
       predictGaussianProcessRbfInto(
         factorization,
         targetModels[0].alpha,
@@ -248,15 +230,8 @@ self.onmessage = (event: MessageEvent<MooMessage>) => {
         const normalizedMean = modelIndex === 0
           ? prediction.mean
           : kernelMean(model.alpha, scratch.kernel);
-        means[model.target.name] = normalizedMean * model.standardDeviation + model.mean;
-        stds[model.target.name] = prediction.standardDeviation * model.standardDeviation;
-      }
-      const params: Record<string, number> = {};
-      for (let dimension = 0; dimension < dimensions; dimension++) {
-        const range = maxima[dimension] - minima[dimension];
-        params[features[dimension]] = range === 0
-          ? minima[dimension]
-          : point[dimension] * range + minima[dimension];
+        means[model.target.name] = finitePrediction(normalizedMean * model.standardDeviation + model.mean);
+        stds[model.target.name] = finitePrediction(prediction.standardDeviation * model.standardDeviation);
       }
       const candidate: MooCandidate = { params, means, stds };
       if (targets.length === 2) allTwoObjectiveCandidates.push(candidate);
@@ -300,6 +275,7 @@ self.onmessage = (event: MessageEvent<MooMessage>) => {
         evaluatedCandidates: returnedCandidates,
         historical: validData,
         targets,
+        checks: design.checks,
         reproducibility: {
           seed: random.seed,
           seedSource: seed === undefined ? 'derived' : 'user',
